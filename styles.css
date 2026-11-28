@@ -49,7 +49,7 @@ body {
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
   min-height: 100vh;
-  padding-bottom: calc(88px + var(--safe-b));
+  padding-bottom: calc(140px + var(--safe-b));
 }
 button { font-family: inherit; }
 img { display: block; max-width: 100%; }
@@ -152,7 +152,7 @@ input, select, textarea { font-family: inherit; }
 }
 
 /* ==================== VIDEO FEED ==================== */
-.video-feed { display: flex; flex-direction: column; gap: 14px; padding-top: 2px; }
+.video-feed { display: flex; flex-direction: column; gap: 14px; padding-top: 2px; padding-bottom: 20px; }
 .video-card {
   display: flex; flex-direction: column; overflow: hidden;
   cursor: pointer; border-radius: var(--radius-lg);
@@ -640,7 +640,7 @@ input, select, textarea { font-family: inherit; }
   color: var(--text-muted); font-weight: 500;
 }
 
-/* ==================== INTER-AD COUNTDOWN (calm, no animation) ==================== */
+/* ==================== INTER-AD COUNTDOWN ==================== */
 .inter-ad-countdown {
   padding: 18px 16px;
   text-align: center;
@@ -698,7 +698,7 @@ input, select, textarea { font-family: inherit; }
   to { opacity: 1; transform: translateY(0); }
 }
 
-/* ==================== RIPPLE (subtle, user-triggered only) ==================== */
+/* ==================== RIPPLE ==================== */
 .ripple { position: relative; overflow: hidden; }
 .ripple-span {
   position: absolute; border-radius: 50%; pointer-events: none;
