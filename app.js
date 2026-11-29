@@ -17,13 +17,14 @@ const DEFAULT_UNLOCK_COINS = 500;
 const DEFAULT_AUTO_DELETE_MINUTES = 30;
 const DEFAULT_AD_COUNT = 3;
 const DEFAULT_INTER_AD_DELAY_SECONDS = 5;
+const DEFAULT_EXPIRY_DAYS = 100;
 
 const DEFAULT_IMGBB_API_KEY = '07beebdc2b5c76020dde2c70cc81835d';
 const DEFAULT_IMGBB_API_URL = 'https://api.imgbb.com/1/upload';
 
-const STORAGE_KEY = 'vva_state_v4';
-const COIN_STORE_KEY = 'vva_coins_v4';
-const USER_STATS_KEY = 'vva_user_stats_v4';
+const STORAGE_KEY = 'vva_state_v5';
+const COIN_STORE_KEY = 'vva_coins_v5';
+const USER_STATS_KEY = 'vva_user_stats_v5';
 const TOKEN_TTL_MS = 5 * 60 * 1000;
 
 /* ================================================================
@@ -66,6 +67,8 @@ const DEFAULT_STATE = {
     channelDesc: 'প্রতিদিন নতুন এক্সক্লুসিভ ভিডিও পেতে আমাদের চ্যানেলে জয়েন করুন।',
     noticeBanner: { enabled: false, text: '' },
     maintenanceMode: false,
+    expiryDays: DEFAULT_EXPIRY_DAYS,
+    lastRefreshAt: 0,
     buttonLabels: {
       home: 'হোম', reward: 'রিওয়ার্ড', channel: 'চ্যানেল', settings: 'সেটিংস',
       watchAd: 'অ্যাড দেখুন', unlock: 'ভিডিও আনলক / ভিডিওটি দেখুন',
@@ -163,6 +166,41 @@ function refreshUserFromTelegram() {
     inTelegram: true
   };
   return prevId !== newId;
+}
+
+/* ================================================================
+   EXPIRY SYSTEM
+   ================================================================ */
+function ensureExpirySettings() {
+  if (!state || !state.settings) return;
+  const days = Number(state.settings.expiryDays);
+  if (!Number.isFinite(days) || days <= 0) {
+    state.settings.expiryDays = DEFAULT_EXPIRY_DAYS;
+  }
+  const last = Number(state.settings.lastRefreshAt);
+  if (!Number.isFinite(last) || last <= 0) {
+    state.settings.lastRefreshAt = Date.now();
+    saveState();
+  }
+}
+
+function isExpiredNow() {
+  if (!state || !state.settings) return false;
+  const days = Number(state.settings.expiryDays);
+  const last = Number(state.settings.lastRefreshAt);
+  if (!Number.isFinite(days) || days <= 0) return false;
+  if (!Number.isFinite(last) || last <= 0) return false;
+  return (Date.now() - last) > days * 86400000;
+}
+
+function getExpiryInfo() {
+  const days = Number(state.settings.expiryDays) || DEFAULT_EXPIRY_DAYS;
+  const last = Number(state.settings.lastRefreshAt) || 0;
+  const elapsedMs = last > 0 ? (Date.now() - last) : 0;
+  const elapsedDays = Math.floor(elapsedMs / 86400000);
+  const remainingDays = Math.max(0, days - elapsedDays);
+  const expired = last > 0 && elapsedMs > days * 86400000;
+  return { days, last, elapsedDays, remainingDays, expired };
 }
 
 /* ================================================================
@@ -488,6 +526,22 @@ function getInterAdDelaySeconds() {
 }
 
 /* ================================================================
+   MONETAG SDK INTEGRATION
+   ================================================================ */
+async function runMonetagRewardedAd() {
+  if (typeof window.show_12384297 !== 'function') {
+    return { ok: false, reason: 'sdk_not_loaded' };
+  }
+  try {
+    await window.show_12384297();
+    return { ok: true };
+  } catch (e) {
+    console.warn('[Monetag] rewarded ad error:', e);
+    return { ok: false, reason: String(e && e.message ? e.message : e || 'error') };
+  }
+}
+
+/* ================================================================
    IMGBB UPLOAD
    ================================================================ */
 async function uploadThumbnailToImgBB(file, apiKey, apiUrl) {
@@ -608,7 +662,7 @@ function renderHeader() {
 }
 
 /* ================================================================
-   MAINTENANCE CHECK
+   BLOCK REASON — maintenance / expiry
    ================================================================ */
 function isMaintenanceBlocking() {
   if (!state || !state.settings) return false;
@@ -616,7 +670,27 @@ function isMaintenanceBlocking() {
   return !isRealAdminUser();
 }
 
-function renderMaintenanceScreen(container) {
+function isExpiryBlocking() {
+  if (!isExpiredNow()) return false;
+  return !isRealAdminUser();
+}
+
+function getBlockReason() {
+  if (isExpiryBlocking()) return 'expiry';
+  if (isMaintenanceBlocking()) return 'maintenance';
+  return null;
+}
+
+function renderBlockedScreen(container, reason) {
+  if (reason === 'expiry') {
+    container.innerHTML = `
+      <div class="maintenance-screen">
+        <div class="maintenance-ico">🔒</div>
+        <h2 class="maintenance-title">সার্ভিস মেয়াদ শেষ</h2>
+        <p class="maintenance-desc">এই অ্যাপের সার্ভিস মেয়াদ শেষ হয়েছে। পুনরায় চালু করতে এডমিনের সাথে যোগাযোগ করুন।</p>
+      </div>`;
+    return;
+  }
   container.innerHTML = `
     <div class="maintenance-screen">
       <div class="maintenance-ico">🛠️</div>
@@ -630,20 +704,23 @@ function renderMaintenanceScreen(container) {
    ================================================================ */
 function renderHome() {
   const page = document.getElementById('page-home');
-  if (isMaintenanceBlocking()) {
-    renderMaintenanceScreen(page);
-    return;
-  }
+  const reason = getBlockReason();
+  if (reason) { renderBlockedScreen(page, reason); return; }
 
   const catsHTML = state.categories.map(c =>
     `<button class="cat-pill ${c === activeCategory ? 'active' : ''}" data-cat="${esc(c)}" type="button">${esc(c)}</button>`
   ).join('');
   const list = state.videos.filter(v => activeCategory === 'সব' || v.category === activeCategory);
   const L = state.settings.buttonLabels;
+
+  let bannerHTML = '';
   const banner = state.settings.noticeBanner || { enabled: false, text: '' };
-  const bannerHTML = (banner.enabled && banner.text)
-    ? `<div class="notice-banner"><span class="notice-ico">📢</span><div class="notice-text">${esc(banner.text)}</div></div>`
-    : '';
+  if (banner.enabled && banner.text) {
+    bannerHTML += `<div class="notice-banner"><span class="notice-ico">📢</span><div class="notice-text">${esc(banner.text)}</div></div>`;
+  }
+  if (isRealAdminUser() && isExpiredNow()) {
+    bannerHTML = `<div class="notice-banner" style="background:#FEF3C7;border-color:#FCD34D;color:#92400E;"><span class="notice-ico">⚠️</span><div class="notice-text">সার্ভিস মেয়াদ শেষ! Admin Hub → সিস্টেম কন্ট্রোল → রিফ্রেশ করুন।</div></div>` + bannerHTML;
+  }
 
   const videosHTML = list.length === 0
     ? `<div class="empty-state"><div class="empty-ico">🎬</div><div>এই ক্যাটাগরিতে এখনো কোন ভিডিও নেই</div></div>`
@@ -683,10 +760,8 @@ function renderHome() {
    ================================================================ */
 function renderReward() {
   const page = document.getElementById('page-reward');
-  if (isMaintenanceBlocking()) {
-    renderMaintenanceScreen(page);
-    return;
-  }
+  const reason = getBlockReason();
+  if (reason) { renderBlockedScreen(page, reason); return; }
 
   const L = state.settings.buttonLabels;
   const coins = getUserCoins();
@@ -823,10 +898,8 @@ function openRewardVideoModal(reward) {
    ================================================================ */
 function renderChannel() {
   const page = document.getElementById('page-channel');
-  if (isMaintenanceBlocking()) {
-    renderMaintenanceScreen(page);
-    return;
-  }
+  const reason = getBlockReason();
+  if (reason) { renderBlockedScreen(page, reason); return; }
 
   const L = state.settings.buttonLabels;
   const s = state.settings;
@@ -847,10 +920,8 @@ function renderChannel() {
 function renderSettings() {
   refreshUserFromTelegram();
   const page = document.getElementById('page-settings');
-  if (isMaintenanceBlocking()) {
-    renderMaintenanceScreen(page);
-    return;
-  }
+  const reason = getBlockReason();
+  if (reason) { renderBlockedScreen(page, reason); return; }
 
   const L = state.settings.buttonLabels;
   const coins = getUserCoins();
@@ -1011,7 +1082,7 @@ function popModal(el) {
 }
 
 /* ================================================================
-   VIDEO MODAL — AD / UNLOCK FLOW
+   VIDEO MODAL — AD / UNLOCK FLOW (Monetag + 5s inter-ad delay)
    ================================================================ */
 let adFlowToken = 0;
 
@@ -1019,6 +1090,8 @@ function openVideoModal(videoId) {
   const v = state.videos.find(x => x.id === videoId);
   if (!v) return toast('ভিডিও পাওয়া যায়নি', 'error');
   if (isBanned()) return toast('আপনি ব্যান হয়েছেন', 'error');
+  const reason = getBlockReason();
+  if (reason) return toast(reason === 'expiry' ? 'সার্ভিস মেয়াদ শেষ' : 'মেইনটেন্যান্স চলছে', 'error');
   const L = state.settings.buttonLabels;
   const coins = getUserCoins();
   const canUseCoins = coins >= state.settings.unlockCoins;
@@ -1112,12 +1185,26 @@ async function runAdFlow(v, adArea, btnStart, btnCoin, modalRoot) {
     if (token !== adFlowToken) return;
 
     slotLabel.textContent = `Ad ${i}/${adCount}`;
-    status.textContent = 'অ্যাড চলছে…';
+    status.textContent = 'বিজ্ঞাপন লোড হচ্ছে…';
     countdownArea.innerHTML = '';
     fill.style.width = '0%';
     renderDots(i - 1, i - 1);
 
-    const duration = 1600 + Math.random() * 400;
+    // Try Monetag rewarded ad first
+    let monetagOk = false;
+    if (typeof window.show_12384297 === 'function') {
+      try {
+        await window.show_12384297();
+        monetagOk = true;
+      } catch (e) {
+        console.warn('[Monetag] rewarded ad failed:', e);
+      }
+    }
+    if (token !== adFlowToken) return;
+
+    // Show progress bar for user feedback
+    status.textContent = monetagOk ? 'বিজ্ঞাপন সম্পন্ন…' : 'অ্যাড চলছে…';
+    const duration = monetagOk ? 450 : (1600 + Math.random() * 400);
     const startTime = performance.now();
     await new Promise((resolve) => {
       const tick = () => {
@@ -1216,7 +1303,7 @@ async function deliverVideoToBot2(video) {
 }
 
 /* ================================================================
-   EARN COINS
+   EARN COINS (Monetag rewarded ad)
    ================================================================ */
 function openEarnCoinsModal() {
   pushModal({
@@ -1230,13 +1317,31 @@ function openEarnCoinsModal() {
       btn.addEventListener('click', async () => {
         btn.disabled = true;
         const token = ++adFlowToken;
+
+        // Try Monetag first
+        let monetagOk = false;
+        if (typeof window.show_12384297 === 'function') {
+          area.innerHTML = `<div class="ad-flow-wrap">
+            <div class="ad-flow-head"><span>Ad</span><span class="ad-flow-badge">Rewarded</span></div>
+            <div class="ad-flow-status">বিজ্ঞাপন লোড হচ্ছে…</div>
+          </div>`;
+          try {
+            await window.show_12384297();
+            monetagOk = true;
+          } catch (e) {
+            console.warn('[Monetag] earn ad failed:', e);
+          }
+        }
+        if (token !== adFlowToken) return;
+
         area.innerHTML = `<div class="ad-flow-wrap">
           <div class="ad-flow-head"><span>Ad</span><span class="ad-flow-badge">Rewarded</span></div>
           <div class="ad-flow-bar"><div class="ad-flow-fill" id="earnFill"></div></div>
-          <div class="ad-flow-status">অ্যাড চলছে…</div></div>`;
+          <div class="ad-flow-status">${monetagOk ? 'বিজ্ঞাপন সম্পন্ন…' : 'অ্যাড চলছে…'}</div>
+        </div>`;
         const fill = area.querySelector('#earnFill');
         const start = performance.now();
-        const dur = 1500;
+        const dur = monetagOk ? 450 : 1500;
         await new Promise(resolve => {
           const tick = () => {
             if (token !== adFlowToken) return resolve();
@@ -1248,6 +1353,7 @@ function openEarnCoinsModal() {
           requestAnimationFrame(tick);
         });
         if (token !== adFlowToken) return;
+
         const reward = Number(state.settings.coinsPerAd) || 0;
         setUserCoins(getUserCoins() + reward);
         trackUserEvent('ad', { source: 'earn' });
@@ -1308,7 +1414,7 @@ function openAdminPage(key) {
 }
 
 /* ================================================================
-   ADMIN — DASHBOARD (real user counts)
+   ADMIN — DASHBOARD
    ================================================================ */
 function adminDashboard() {
   const a = state.analytics;
@@ -1935,7 +2041,7 @@ function adminChannelReward() {
 }
 
 /* ================================================================
-   ADMIN — USER DETAIL (new)
+   ADMIN — USER DETAIL
    ================================================================ */
 function adminUserDetail() {
   const users = Object.values(state.userStats || {})
@@ -2076,13 +2182,40 @@ function openUserInspectPopup(userId) {
 }
 
 /* ================================================================
-   ADMIN — SYSTEM CONTROL (notice / maintenance / export)
+   ADMIN — SYSTEM CONTROL (notice / maintenance / expiry / export)
    ================================================================ */
 function adminSystemControl() {
   const notice = state.settings.noticeBanner || { enabled: false, text: '' };
   const maintenance = !!state.settings.maintenanceMode;
+  const exp = getExpiryInfo();
+
   pushOverlay(`${overlayHeaderHTML('সিস্টেম কন্ট্রোল')}
     <div class="admin-card">
+      <h4 class="admin-section-title">সার্ভিস মেয়াদ ও অটো-শাটডাউন</h4>
+      <p class="modal-sub" style="margin:0 0 10px">
+        নির্ধারিত দিন পার হলে অ্যাপ ও দুই বট সাধারণ ইউজারদের জন্য বন্ধ হবে। এডমিন সবসময় পুরো অ্যাক্সেস পাবেন।
+      </p>
+      <div class="admin-field">
+        <label>মেয়াদ (দিন)</label>
+        <input type="number" id="sysExpiryDays" min="1" value="${exp.days}">
+      </div>
+      <div class="admin-field">
+        <label>শেষ রিফ্রেশ</label>
+        <input type="text" id="sysExpiryLast" value="${exp.last > 0 ? new Date(exp.last).toLocaleString() : '—'}" disabled>
+      </div>
+      <div class="admin-field">
+        <label>ব্যয়িত সময়</label>
+        <input type="text" id="sysExpiryElapsed" value="${exp.elapsedDays} দিন (বাকি ${exp.remainingDays} দিন)" disabled>
+      </div>
+      <div class="admin-status-msg ${exp.expired ? 'err' : 'ok'}" style="display:block">
+        ${exp.expired ? '⚠️ মেয়াদ শেষ! "রিফ্রেশ" বাটন চাপুন।' : '✅ সার্ভিস সক্রিয়'}
+      </div>
+      <button class="btn-primary" type="button" id="btnSaveExpiry" style="margin-top:8px">মেয়াদ সেভ করুন</button>
+      <button class="btn-secondary" type="button" id="btnRefreshExpiry" style="margin-top:8px">🔄 রিফ্রেশ করুন (০ দিন)</button>
+      <div class="admin-status-msg" id="sysExpiryStatus"></div>
+    </div>
+
+    <div class="admin-card mt-3">
       <h4 class="admin-section-title">নোটিশ ব্যানার (Home feed)</h4>
       <div class="admin-field">
         <label><input type="checkbox" id="sysNoticeEnable" ${notice.enabled ? 'checked' : ''} style="width:auto;margin-right:6px;"> ব্যানার চালু করুন</label>
@@ -2113,9 +2246,33 @@ function adminSystemControl() {
       <div class="admin-status-msg" id="sysDataStatus"></div>
     </div>`, {
     onMount: (root) => {
+      const expiryStatus = root.querySelector('#sysExpiryStatus');
       const noticeStatus = root.querySelector('#sysNoticeStatus');
       const maintenanceStatus = root.querySelector('#sysMaintenanceStatus');
       const dataStatus = root.querySelector('#sysDataStatus');
+
+      root.querySelector('#btnSaveExpiry').addEventListener('click', () => {
+        const val = parseInt(root.querySelector('#sysExpiryDays').value, 10);
+        if (!Number.isFinite(val) || val < 1) {
+          expiryStatus.textContent = 'সঠিক দিন দিন (১ বা বেশি)';
+          expiryStatus.className = 'admin-status-msg err';
+          return;
+        }
+        state.settings.expiryDays = val;
+        saveState();
+        expiryStatus.textContent = 'মেয়াদ সেভ হয়েছে';
+        expiryStatus.className = 'admin-status-msg ok';
+        toast('মেয়াদ আপডেট হয়েছে', 'success');
+      });
+
+      root.querySelector('#btnRefreshExpiry').addEventListener('click', () => {
+        state.settings.lastRefreshAt = Date.now();
+        saveState();
+        toast('সার্ভিস রিফ্রেশ হয়েছে', 'success');
+        popOverlay();
+        adminSystemControl();
+        if (currentTab === 'home') renderHome();
+      });
 
       root.querySelector('#btnSaveNotice').addEventListener('click', () => {
         const enabled = root.querySelector('#sysNoticeEnable').checked;
@@ -2322,6 +2479,7 @@ async function boot() {
   state = loadStateLocal();
   coinsMap = loadCoinsLocal();
   initTelegram();
+  ensureExpirySettings();
   renderHeader();
   renderHome();
   attachRipple();
@@ -2343,6 +2501,7 @@ async function boot() {
     const remote = await loadStateRemote();
     if (remote) {
       state = mergeState(remote);
+      ensureExpirySettings();
       renderHeader();
       renderHome();
       if (currentTab === 'reward') renderReward();
