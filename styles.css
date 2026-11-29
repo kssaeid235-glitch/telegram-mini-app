@@ -149,7 +149,7 @@ input, select, textarea { font-family: inherit; }
   word-break: break-word;
 }
 
-/* ==================== MAINTENANCE ==================== */
+/* ==================== MAINTENANCE / BLOCKED ==================== */
 .maintenance-screen {
   display: flex;
   flex-direction: column;
@@ -838,6 +838,12 @@ input, select, textarea { font-family: inherit; }
 .admin-field textarea:focus {
   border-color: var(--primary);
   box-shadow: 0 0 0 3px var(--primary-light);
+}
+.admin-field input:disabled,
+.admin-field textarea:disabled {
+  background: var(--surface-2);
+  color: var(--text-muted);
+  cursor: not-allowed;
 }
 .admin-field select {
   appearance: none;
