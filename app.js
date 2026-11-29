@@ -73,8 +73,8 @@ const DEFAULT_STATE = {
     }
   },
   rewards: [
-    { id: 'r_demo_1', title: 'প্রিমিয়াম চ্যানেল অ্যাক্সেস', description: 'এক্সক্লুসিভ প্রাইভেট চ্যানেলে যোগ দিন', type: 'channel', coinCost: 300, link: 'https://t.me/private_premium_channel', videoId: '' },
-    { id: 'r_demo_2', title: 'সিক্রেট ভিডিও আনলক', description: 'শুধুমাত্র রিওয়ার্ড ইউজারদের জন্য', type: 'video', coinCost: 500, link: '', videoId: 'v_demo_1' }
+    { id: 'r_demo_1', title: 'প্রিমিয়াম চ্যানেল অ্যাক্সেস', description: 'এক্সক্লুসিভ প্রাইভেট চ্যানেলে যোগ দিন', type: 'channel', coinCost: 300, link: 'https://t.me/private_premium_channel', refType: '', refValue: null, videoId: '' },
+    { id: 'r_demo_2', title: 'সিক্রেট ভিডিও আনলক', description: 'শুধুমাত্র রিওয়ার্ড ইউজারদের জন্য', type: 'video', coinCost: 500, link: '', refType: 'message_id', refValue: 12, videoId: '' }
   ],
   bannedUsers: [],
   analytics: { totalAdsWatched: 0, totalUnlocks: 0, totalVideosViewed: 0 }
@@ -162,7 +162,7 @@ function parseVideoRef(raw) {
   const s = String(raw).trim();
   if (!s) return { type: 'none', value: null };
 
-  // 1. Telegram file_id (BAAC, BQAC, AAMC, AgAC, CgAC, CAAC, or any 40+ char alnum string)
+  // 1. Telegram file_id (BAAC..., BQAC..., AAMC..., AgAC..., or 40+ char alnum string)
   if (/^[A-Za-z0-9_-]{40,}$/.test(s) && !/^https?:\/\//i.test(s)) {
     return { type: 'file_id', value: s };
   }
@@ -230,6 +230,10 @@ function mergeState(remote) {
     const out = { adCount: null, refType: 'message_id', refValue: v.messageId || 0, ...v };
     if (!out.refType) out.refType = out.messageId ? 'message_id' : 'none';
     if (!out.refValue && out.messageId) out.refValue = out.messageId;
+    return out;
+  });
+  merged.rewards = merged.rewards.map(r => {
+    const out = { refType: '', refValue: null, videoId: '', ...r };
     return out;
   });
   return merged;
@@ -423,7 +427,6 @@ async function createUnlockToken(userId, video) {
 
   let stored = false;
 
-  // 1) Try Firestore first
   if (fbReady) {
     try {
       await fbDb.collection('unlock_tokens').doc(token).set({
@@ -443,7 +446,6 @@ async function createUnlockToken(userId, video) {
     }
   }
 
-  // 2) Try bot server registration endpoint if Firestore unavailable
   if (!stored) {
     try {
       const res = await fetch(BOT_SERVER_URL + '/register-token', {
@@ -595,11 +597,7 @@ async function handleRewardUnlock(rewardId) {
   state.analytics.totalUnlocks++;
   saveState();
   if (r.type === 'channel') openRewardChannelModal(r);
-  else if (r.type === 'video') {
-    const video = state.videos.find(v => v.id === r.videoId);
-    if (video) await deliverVideoToBot2(video);
-    else toast('ভিডিও পাওয়া যায়নি', 'error');
-  }
+  else if (r.type === 'video') openRewardVideoModal(r);
   renderReward();
   renderHeader();
 }
@@ -613,6 +611,69 @@ function openRewardChannelModal(reward) {
       <div class="modal-actions mt-3"><button class="btn-primary" type="button" id="btnRewardJoin">${esc(L.joinReward)}</button></div>`,
     onMount: (box) => {
       box.querySelector('#btnRewardJoin').addEventListener('click', () => openTelegramLink(reward.link));
+    }
+  });
+}
+
+function openRewardVideoModal(reward) {
+  let refType = (reward && reward.refType) || '';
+  let refValue = (reward && reward.refValue !== undefined && reward.refValue !== null) ? reward.refValue : null;
+
+  if ((!refType || refValue === null || refValue === '') && reward && reward.videoId) {
+    const legacyVideo = state.videos.find(v => v.id === reward.videoId);
+    if (legacyVideo) {
+      refType = legacyVideo.refType;
+      refValue = legacyVideo.refValue;
+    }
+  }
+
+  if (!refType || refValue === null || refValue === '' || refValue === 0) {
+    toast('রিওয়ার্ডে ভিডিও সেট করা নেই — এডমিন ঠিক করুন', 'error');
+    return;
+  }
+
+  pushModal({
+    title: esc(reward.title),
+    bodyHTML: `<p class="modal-sub">আপনি সফলভাবে এই ভিডিও রিওয়ার্ডটি আনলক করেছেন। নিচের বাটনে ক্লিক করে ভিডিওটি দেখুন।</p>
+      <div class="reward-unlocked-box"><span class="unlock-check">✅</span> রিওয়ার্ড আনলকড</div>
+      <div class="modal-actions mt-3">
+        <button class="btn-primary" type="button" id="btnRewardWatchVideo">ভিডিও দেখুন</button>
+      </div>`,
+    onMount: (box, root) => {
+      const btn = box.querySelector('#btnRewardWatchVideo');
+      btn.addEventListener('click', async () => {
+        btn.disabled = true;
+        try {
+          const result = await createUnlockToken(currentUser.id, {
+            id: reward.id,
+            refType: refType,
+            refValue: refValue
+          });
+
+          let payload = '';
+          if (result.stored) {
+            payload = result.token;
+          } else if (refType === 'message_id' && Number(refValue) > 0) {
+            const shortVid = String(reward.id || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 10);
+            const compact = `vid_${refValue}_${shortVid}_${result.token.slice(0, 16)}`;
+            if (compact.length <= 64) payload = compact;
+          }
+
+          if (!payload) {
+            toast('টোকেন রেজিস্ট্রেশন ব্যর্থ — আবার চেষ্টা করুন', 'error');
+            btn.disabled = false;
+            return;
+          }
+
+          const link = `https://t.me/${BOT_2_USERNAME}?start=${encodeURIComponent(payload)}`;
+          openTelegramLink(link);
+          popModal(root);
+        } catch (e) {
+          console.error(e);
+          toast('ভিডিও লোড করতে সমস্যা', 'error');
+          btn.disabled = false;
+        }
+      });
     }
   });
 }
@@ -961,37 +1022,36 @@ function incrementAnalytics(kind) {
 }
 
 /* ================================================================
-   DELIVER VIDEO
+   DELIVER VIDEO (fresh token each time — supports re-watching)
    ================================================================ */
 async function deliverVideoToBot2(video) {
   if (!video) return toast('ভিডিও পাওয়া যায়নি', 'error');
 
-  // Resolve ref
-  let refType = video.refType;
-  let refValue = video.refValue;
-  if (!refType || !refValue) {
-    if (video.messageId) { refType = 'message_id'; refValue = video.messageId; }
-    else if (video.fileId) { refType = 'file_id'; refValue = video.fileId; }
+  const fresh = state.videos.find(v => v.id === video.id) || video;
+
+  let refType = fresh.refType;
+  let refValue = fresh.refValue;
+  if (!refType || refValue === null || refValue === undefined || refValue === '' || refValue === 0) {
+    if (fresh.messageId) { refType = 'message_id'; refValue = fresh.messageId; }
+    else if (fresh.fileId) { refType = 'file_id'; refValue = fresh.fileId; }
   }
-  if (!refType || !refValue) {
+  if (!refType || refValue === null || refValue === undefined || refValue === '' || refValue === 0) {
     return toast('ভিডিও রেফারেন্স সেট করা নেই — এডমিন ঠিক করুন', 'error');
   }
 
   const result = await createUnlockToken(currentUser.id, {
-    id: video.id,
+    id: fresh.id,
     refType: refType,
     refValue: refValue,
-    messageId: video.messageId
+    messageId: fresh.messageId
   });
 
   let startPayload = '';
 
   if (result.stored) {
-    // Preferred path: short token, metadata stored server-side or Firestore
     startPayload = result.token;
   } else if (refType === 'message_id' && Number(refValue) > 0) {
-    // Fallback: compact inline payload (fits within 64-char deep-link limit for short video ids)
-    const shortVid = String(video.id || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 10);
+    const shortVid = String(fresh.id || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 10);
     const compact = `vid_${refValue}_${shortVid}_${result.token.slice(0, 16)}`;
     if (compact.length <= 64) {
       startPayload = compact;
@@ -1005,7 +1065,7 @@ async function deliverVideoToBot2(video) {
   const link = `https://t.me/${BOT_2_USERNAME}?start=${encodeURIComponent(startPayload)}`;
   openTelegramLink(link);
 
-  video.views = (Number(video.views) || 0) + 1;
+  fresh.views = (Number(fresh.views) || 0) + 1;
   incrementAnalytics('view');
   toast('বট ২-এ পাঠানো হচ্ছে…', 'success');
 }
@@ -1603,10 +1663,16 @@ function adminCoinsSettings() {
    ================================================================ */
 function adminChannelReward() {
   const s = state.settings;
-  const rewardsListHTML = () => state.rewards.map(r => `<div class="admin-list-row">
-    <div class="row-main"><span class="row-title">${esc(r.title)}</span><span class="row-sub">${r.type} · 🪙 ${r.coinCost}</span></div>
-    <div class="admin-row-actions"><button class="admin-mini-btn danger" type="button" data-del-reward="${esc(r.id)}">ডিলিট</button></div>
-  </div>`).join('') || `<div class="empty-state">কোন রিওয়ার্ড নেই</div>`;
+  const rewardsListHTML = () => state.rewards.map(r => {
+    const typeLabel = r.type === 'channel' ? 'চ্যানেল' : 'ভিডিও';
+    const sub = r.type === 'channel'
+      ? `চ্যানেল · 🪙 ${r.coinCost}`
+      : `ভিডিও · 🪙 ${r.coinCost}`;
+    return `<div class="admin-list-row">
+      <div class="row-main"><span class="row-title">${esc(r.title)}</span><span class="row-sub">${esc(sub)}</span></div>
+      <div class="admin-row-actions"><button class="admin-mini-btn danger" type="button" data-del-reward="${esc(r.id)}">ডিলিট</button></div>
+    </div>`;
+  }).join('') || `<div class="empty-state">কোন রিওয়ার্ড নেই</div>`;
 
   pushOverlay(`${overlayHeaderHTML('চ্যানেল ও রিওয়ার্ড সেটিংস')}
     <div class="admin-card">
@@ -1622,8 +1688,12 @@ function adminChannelReward() {
       <div class="admin-field"><label>বর্ণনা</label><input type="text" id="rwDesc" placeholder="সংক্ষিপ্ত বর্ণনা"></div>
       <div class="admin-field"><label>টাইপ</label><select id="rwType"><option value="channel">চ্যানেল / লিংক</option><option value="video">ভিডিও</option></select></div>
       <div class="admin-field"><label>কয়েন কস্ট</label><input type="number" id="rwCost" min="1" value="300"></div>
-      <div class="admin-field"><label>লিংক (চ্যানেলের জন্য)</label><input type="url" id="rwLink" placeholder="https://t.me/..."></div>
-      <div class="admin-field"><label>ভিডিও (ভিডিও টাইপ হলে)</label><select id="rwVideo"><option value="">— কোনটি —</option>${state.videos.map(v => `<option value="${esc(v.id)}">${esc(v.title)}</option>`).join('')}</select></div>
+      <div class="admin-field"><label>চ্যানেল লিংক (চ্যানেল টাইপের জন্য)</label><input type="url" id="rwLink" placeholder="https://t.me/..."></div>
+      <div class="admin-field">
+        <label>ভিডিও রেফারেন্স (ভিডিও টাইপের জন্য)</label>
+        <input type="text" id="rwVideoRef" placeholder="BAAC... অথবা https://t.me/.../123 অথবা 123">
+        <p class="modal-sub" style="margin:6px 0 0;font-size:11px;line-height:1.4;">সমর্থিত: BAAC... ফাইল আইডি · t.me লিংক · শুধু message ID · channel_id:message_id</p>
+      </div>
       <button class="btn-primary" type="button" id="btnAddReward">রিওয়ার্ড যোগ করুন</button>
       <div class="admin-status-msg" id="rwStatus"></div>
     </div>
@@ -1649,17 +1719,44 @@ function adminChannelReward() {
         const type = root.querySelector('#rwType').value;
         const cost = parseInt(root.querySelector('#rwCost').value, 10);
         const link = root.querySelector('#rwLink').value.trim();
-        const videoId = root.querySelector('#rwVideo').value;
+        const videoRefRaw = root.querySelector('#rwVideoRef').value.trim();
         rwStatus.className = 'admin-status-msg';
         if (!title) { rwStatus.textContent = 'টাইটেল প্রয়োজন'; rwStatus.classList.add('err'); return; }
         if (!Number.isFinite(cost) || cost < 1) { rwStatus.textContent = 'সঠিক কয়েন কস্ট দিন'; rwStatus.classList.add('err'); return; }
-        if (type === 'channel' && !link) { rwStatus.textContent = 'চ্যানেলের জন্য লিংক দিন'; rwStatus.classList.add('err'); return; }
-        if (type === 'video' && !videoId) { rwStatus.textContent = 'একটি ভিডিও সিলেক্ট করুন'; rwStatus.classList.add('err'); return; }
-        state.rewards.push({ id: uid('r'), title, description: desc, type, coinCost: cost, link, videoId });
+
+        let refType = '';
+        let refValue = null;
+
+        if (type === 'channel') {
+          if (!link) { rwStatus.textContent = 'চ্যানেলের জন্য লিংক দিন'; rwStatus.classList.add('err'); return; }
+        } else if (type === 'video') {
+          if (!videoRefRaw) { rwStatus.textContent = 'ভিডিও রেফারেন্স দিন'; rwStatus.classList.add('err'); return; }
+          const parsed = parseVideoRef(videoRefRaw);
+          if (parsed.type === 'none' || parsed.type === 'invalid') {
+            rwStatus.textContent = 'অবৈধ ভিডিও রেফারেন্স — BAAC file_id, t.me লিংক, message ID দিন';
+            rwStatus.classList.add('err');
+            return;
+          }
+          refType = parsed.type;
+          refValue = parsed.value;
+        }
+
+        state.rewards.push({
+          id: uid('r'),
+          title,
+          description: desc,
+          type,
+          coinCost: cost,
+          link,
+          refType,
+          refValue,
+          videoId: ''
+        });
         saveState();
         root.querySelector('#rwTitle').value = '';
         root.querySelector('#rwDesc').value = '';
         root.querySelector('#rwLink').value = '';
+        root.querySelector('#rwVideoRef').value = '';
         root.querySelector('#rewardList').innerHTML = rewardsListHTML();
         rwStatus.textContent = 'রিওয়ার্ড যোগ হয়েছে'; rwStatus.classList.add('ok');
         if (currentTab === 'reward') renderReward();
@@ -1762,20 +1859,57 @@ function adminBan() {
 }
 
 /* ================================================================
-   START PARAM
+   START PARAM — supports both 'home' and 'vid_<id>'
    ================================================================ */
 function handleStartParam() {
-  if (!tg || !tg.initDataUnsafe) return;
-  const sp = tg.initDataUnsafe.start_param;
+  let sp = '';
+  if (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) {
+    sp = String(tg.initDataUnsafe.start_param || '').trim();
+  }
+  if (!sp) {
+    try {
+      const url = new URL(window.location.href);
+      sp = (url.searchParams.get('startapp') || url.searchParams.get('tgWebAppStartParam') || '').trim();
+    } catch (e) { /* noop */ }
+  }
   if (!sp) return;
+
+  if (sp === 'home') {
+    activeCategory = 'সব';
+    switchTab('home');
+    return;
+  }
+
   if (sp.startsWith('vid_')) {
     const videoId = sp.slice(4);
-    const video = state.videos.find(v => v.id === videoId);
-    if (video) {
-      switchTab('home');
-      setTimeout(() => openVideoModal(videoId), 600);
-    }
+    activeCategory = 'সব';
+    switchTab('home');
+    setTimeout(() => scrollToVideoCard(videoId), 500);
   }
+}
+
+function scrollToVideoCard(videoId) {
+  if (!videoId) return;
+  let card = null;
+  try {
+    card = document.querySelector('.video-card[data-video-id="' + String(videoId).replace(/"/g, '\\"') + '"]');
+  } catch (e) {
+    card = null;
+  }
+  if (!card) return;
+  try {
+    card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  } catch (e) {
+    try { card.scrollIntoView(); } catch (e2) { /* noop */ }
+  }
+  card.style.transition = 'outline 0.2s ease';
+  card.style.outline = '3px solid #2563EB';
+  card.style.outlineOffset = '3px';
+  setTimeout(() => {
+    card.style.outline = '';
+    card.style.outlineOffset = '';
+    card.style.transition = '';
+  }, 2500);
 }
 
 /* ================================================================
@@ -1820,7 +1954,6 @@ async function boot() {
     }
   }
 
-  // Late-arriving Telegram user data — re-check quietly for ~20s
   let attempts = 0;
   const pollUser = setInterval(() => {
     attempts++;
