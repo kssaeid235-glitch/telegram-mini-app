@@ -22,9 +22,8 @@ const DEFAULT_EXPIRY_DAYS = 100;
 const DEFAULT_IMGBB_API_KEY = '07beebdc2b5c76020dde2c70cc81835d';
 const DEFAULT_IMGBB_API_URL = 'https://api.imgbb.com/1/upload';
 
-const STORAGE_KEY = 'vva_state_v5';
-const COIN_STORE_KEY = 'vva_coins_v5';
-const USER_STATS_KEY = 'vva_user_stats_v5';
+const STORAGE_KEY = 'vva_state_v6';
+const COIN_STORE_KEY = 'vva_coins_v6';
 const TOKEN_TTL_MS = 5 * 60 * 1000;
 
 /* ================================================================
@@ -46,10 +45,10 @@ let fbApp = null, fbDb = null, fbAuth = null, fbReady = false;
    ================================================================ */
 const DEFAULT_STATE = {
   videos: [
-    { id: 'v_demo_1', title: 'অসাধারণ ট্রিকস ভিডিও — অবাক হয়ে যাবেন!', category: 'মজার', views: 12450, thumbnail: '', refType: 'message_id', refValue: 12, messageId: 12, messageLink: 'https://t.me/c/5626980298/12', adCount: null },
-    { id: 'v_demo_2', title: 'মোবাইল দিয়ে এই ৫টি কাজ শিখুন — জীবন বদলে যাবে', category: 'শিক্ষা', views: 8720, thumbnail: '', refType: 'message_id', refValue: 15, messageId: 15, messageLink: 'https://t.me/c/5626980298/15', adCount: null },
-    { id: 'v_demo_3', title: 'TOP 10 গেমিং হাইলাইটস — মিস করবেন না!', category: 'গেমিং', views: 32100, thumbnail: '', refType: 'message_id', refValue: 21, messageId: 21, messageLink: 'https://t.me/c/5626980298/21', adCount: null },
-    { id: 'v_demo_4', title: 'প্রিমিয়াম মোটিভেশন ভিডিও — আজই দেখুন', category: 'বিনোদন', views: 5890, thumbnail: '', refType: 'message_id', refValue: 27, messageId: 27, messageLink: 'https://t.me/c/5626980298/27', adCount: null }
+    { id: 'v_demo_1', title: 'অসাধারণ ট্রিকস ভিডিও — অবাক হয়ে যাবেন!', category: 'মজার', views: 12450, thumbnail: '', refType: 'message_id', refValue: 12, messageId: 12, messageLink: 'https://t.me/c/5626980298/12', adCount: null, featured: false },
+    { id: 'v_demo_2', title: 'মোবাইল দিয়ে এই ৫টি কাজ শিখুন — জীবন বদলে যাবে', category: 'শিক্ষা', views: 8720, thumbnail: '', refType: 'message_id', refValue: 15, messageId: 15, messageLink: 'https://t.me/c/5626980298/15', adCount: null, featured: false },
+    { id: 'v_demo_3', title: 'TOP 10 গেমিং হাইলাইটস — মিস করবেন না!', category: 'গেমিং', views: 32100, thumbnail: '', refType: 'message_id', refValue: 21, messageId: 21, messageLink: 'https://t.me/c/5626980298/21', adCount: null, featured: false },
+    { id: 'v_demo_4', title: 'প্রিমিয়াম মোটিভেশন ভিডিও — আজই দেখুন', category: 'বিনোদন', views: 5890, thumbnail: '', refType: 'message_id', refValue: 27, messageId: 27, messageLink: 'https://t.me/c/5626980298/27', adCount: null, featured: false }
   ],
   categories: ['সব', 'মজার', 'শিক্ষা', 'বিনোদন', 'টেক', 'গেমিং'],
   settings: {
@@ -96,6 +95,8 @@ let currentUser = null;
 let currentTab = 'home';
 let activeCategory = 'সব';
 let localAdminPreview = false;
+let activeAdSession = null;
+let _banScreenActive = false;
 
 const tg = window.Telegram ? window.Telegram.WebApp : null;
 
@@ -147,6 +148,38 @@ function isBanned() {
 
 function getUserCoins() { return Number(coinsMap[currentUser.id] || 0); }
 function setUserCoins(v) { coinsMap[currentUser.id] = Math.max(0, Math.floor(v)); saveCoins(); }
+
+/* ================================================================
+   BAN SCREEN
+   ================================================================ */
+function showBanScreen() {
+  if (_banScreenActive) return;
+  _banScreenActive = true;
+  try {
+    const hdr = document.getElementById('appHeader');
+    const main = document.getElementById('mainContent');
+    const nav = document.getElementById('bottomNav');
+    if (hdr) hdr.style.display = 'none';
+    if (main) main.style.display = 'none';
+    if (nav) nav.style.display = 'none';
+  } catch (e) { /* noop */ }
+  const div = document.createElement('div');
+  div.className = 'ban-screen';
+  div.innerHTML = `
+    <div class="ban-icon">🚫</div>
+    <h1 class="ban-title">আপনি নিষিদ্ধ হয়েছেন</h1>
+    <p class="ban-desc">এই অ্যাপ ব্যবহার থেকে আপনাকে নিষিদ্ধ করা হয়েছে। বিস্তারিত জানতে এডমিনের সাথে যোগাযোগ করুন।</p>
+  `;
+  document.body.appendChild(div);
+}
+
+function guardBan() {
+  if (isBanned()) {
+    showBanScreen();
+    return true;
+  }
+  return false;
+}
 
 /* ================================================================
    TELEGRAM USER REFRESH
@@ -258,6 +291,7 @@ function ensureUserStatsRecord() {
       totalUnlocks: 0,
       unlockedVideos: [],
       suspiciousAttempts: 0,
+      suspiciousLog: [],
       firstSeen: Date.now(),
       lastSeen: Date.now()
     };
@@ -267,6 +301,7 @@ function ensureUserStatsRecord() {
   us.last_name = currentUser.last_name || us.last_name;
   us.username = currentUser.username || us.username;
   us.lastSeen = Date.now();
+  if (!Array.isArray(us.suspiciousLog)) us.suspiciousLog = [];
   return us;
 }
 
@@ -280,7 +315,6 @@ function trackUserEvent(kind, payload) {
   if (kind === 'ad') us.totalAdsWatched += 1;
   if (kind === 'view') us.totalVideosViewed += 1;
   if (kind === 'unlock') us.totalUnlocks += 1;
-  if (kind === 'suspicious') us.suspiciousAttempts += 1;
 
   if (kind === 'unlock' && payload) {
     us.unlockedVideos.push({
@@ -291,6 +325,11 @@ function trackUserEvent(kind, payload) {
     if (us.unlockedVideos.length > 20) {
       us.unlockedVideos = us.unlockedVideos.slice(-20);
     }
+  }
+
+  if (kind === 'suspicious') {
+    logSuspicious(payload && payload.reason, payload && payload.videoId);
+    return;
   }
 
   if (!state.analytics) state.analytics = { totalAdsWatched: 0, totalUnlocks: 0, totalVideosViewed: 0 };
@@ -310,6 +349,24 @@ function trackUserEvent(kind, payload) {
     }
   }
 
+  saveState();
+}
+
+function logSuspicious(reason, videoId) {
+  const isRealAdmin = isRealAdminUser();
+  if (isRealAdmin) return;
+  const us = ensureUserStatsRecord();
+  if (!us) return;
+  us.suspiciousAttempts = (Number(us.suspiciousAttempts) || 0) + 1;
+  if (!Array.isArray(us.suspiciousLog)) us.suspiciousLog = [];
+  us.suspiciousLog.push({
+    ts: Date.now(),
+    reason: String(reason || 'unknown'),
+    videoId: String(videoId || '')
+  });
+  if (us.suspiciousLog.length > 30) {
+    us.suspiciousLog = us.suspiciousLog.slice(-30);
+  }
   saveState();
 }
 
@@ -353,7 +410,7 @@ function mergeState(remote) {
   if (!Array.isArray(merged.bannedUsers)) merged.bannedUsers = [];
   if (!merged.userStats || typeof merged.userStats !== 'object') merged.userStats = {};
   merged.videos = merged.videos.map(v => {
-    const out = { adCount: null, refType: 'message_id', refValue: v.messageId || 0, ...v };
+    const out = { adCount: null, featured: false, refType: 'message_id', refValue: v.messageId || 0, ...v };
     if (!out.refType) out.refType = out.messageId ? 'message_id' : 'none';
     if (!out.refValue && out.messageId) out.refValue = out.messageId;
     return out;
@@ -481,6 +538,7 @@ function generateSecureToken() {
 
 function toast(msg, type) {
   const root = document.getElementById('toastRoot');
+  if (!root) return;
   const el = document.createElement('div');
   el.className = 'toast' + (type ? ' ' + type : '');
   el.textContent = msg;
@@ -523,22 +581,6 @@ function getInterAdDelaySeconds() {
   const n = Number(state.settings.interAdDelaySeconds);
   if (Number.isFinite(n) && n > 0) return Math.floor(n);
   return DEFAULT_INTER_AD_DELAY_SECONDS;
-}
-
-/* ================================================================
-   MONETAG SDK INTEGRATION
-   ================================================================ */
-async function runMonetagRewardedAd() {
-  if (typeof window.show_12384297 !== 'function') {
-    return { ok: false, reason: 'sdk_not_loaded' };
-  }
-  try {
-    await window.show_12384297();
-    return { ok: true };
-  } catch (e) {
-    console.warn('[Monetag] rewarded ad error:', e);
-    return { ok: false, reason: String(e && e.message ? e.message : e || 'error') };
-  }
 }
 
 /* ================================================================
@@ -633,6 +675,7 @@ async function createUnlockToken(userId, video) {
    NAVIGATION
    ================================================================ */
 function switchTab(name) {
+  if (guardBan()) return;
   if (!['home', 'reward', 'channel', 'settings'].includes(name)) return;
   currentTab = name;
   document.querySelectorAll('.tab-page').forEach(p => p.classList.toggle('active', p.dataset.tab === name));
@@ -649,20 +692,28 @@ function switchTab(name) {
    ================================================================ */
 function renderHeader() {
   const name = [currentUser.first_name, currentUser.last_name].filter(Boolean).join(' ') || 'Guest';
-  document.getElementById('headerName').textContent = name;
-  document.getElementById('headerId').textContent = '#' + currentUser.id;
+  const nameEl = document.getElementById('headerName');
+  if (nameEl) nameEl.textContent = name;
+  const idEl = document.getElementById('headerId');
+  if (idEl) idEl.textContent = '#' + currentUser.id;
   const avatar = document.getElementById('headerAvatar');
-  if (currentUser.photo_url) { avatar.src = currentUser.photo_url; avatar.style.display = ''; }
-  else { avatar.style.display = 'none'; }
+  if (avatar) {
+    if (currentUser.photo_url) { avatar.src = currentUser.photo_url; avatar.style.display = ''; }
+    else { avatar.style.display = 'none'; }
+  }
   const L = state.settings.buttonLabels;
-  document.getElementById('navLabelHome').textContent = L.home;
-  document.getElementById('navLabelReward').textContent = L.reward;
-  document.getElementById('navLabelChannel').textContent = L.channel;
-  document.getElementById('navLabelSettings').textContent = L.settings;
+  const lblHome = document.getElementById('navLabelHome');
+  if (lblHome) lblHome.textContent = L.home;
+  const lblReward = document.getElementById('navLabelReward');
+  if (lblReward) lblReward.textContent = L.reward;
+  const lblChannel = document.getElementById('navLabelChannel');
+  if (lblChannel) lblChannel.textContent = L.channel;
+  const lblSettings = document.getElementById('navLabelSettings');
+  if (lblSettings) lblSettings.textContent = L.settings;
 }
 
 /* ================================================================
-   BLOCK REASON — maintenance / expiry
+   BLOCK REASON
    ================================================================ */
 function isMaintenanceBlocking() {
   if (!state || !state.settings) return false;
@@ -703,14 +754,23 @@ function renderBlockedScreen(container, reason) {
    HOME
    ================================================================ */
 function renderHome() {
+  if (guardBan()) return;
   const page = document.getElementById('page-home');
+  if (!page) return;
   const reason = getBlockReason();
   if (reason) { renderBlockedScreen(page, reason); return; }
 
   const catsHTML = state.categories.map(c =>
     `<button class="cat-pill ${c === activeCategory ? 'active' : ''}" data-cat="${esc(c)}" type="button">${esc(c)}</button>`
   ).join('');
-  const list = state.videos.filter(v => activeCategory === 'সব' || v.category === activeCategory);
+
+  const list = state.videos
+    .filter(v => activeCategory === 'সব' || v.category === activeCategory)
+    .sort((a, b) => {
+      if (a.featured && !b.featured) return -1;
+      if (!a.featured && b.featured) return 1;
+      return 0;
+    });
   const L = state.settings.buttonLabels;
 
   let bannerHTML = '';
@@ -727,11 +787,12 @@ function renderHome() {
     : list.map(v => {
       const thumb = v.thumbnail ? `<img src="${esc(v.thumbnail)}" alt="" loading="lazy" onerror="this.style.display='none'">` : '';
       const adTotal = getVideoAdCount(v);
-      return `<div class="video-card" data-video-id="${esc(v.id)}">
+      return `<div class="video-card ${v.featured ? 'featured' : ''}" data-video-id="${esc(v.id)}">
         <div class="video-thumb">
           <div class="thumb-fallback">🎬</div>${thumb}
           <div class="video-badge">${esc(v.category)}</div>
           <div class="video-badge-ad">🎬 ${toBnDigits(adTotal)} অ্যাড</div>
+          ${v.featured ? '<div class="video-badge-featured">⭐ ফিচার্ড</div>' : ''}
           <div class="thumb-play"><div class="thumb-play-btn">▶</div></div>
         </div>
         <div class="video-info">
@@ -751,15 +812,24 @@ function renderHome() {
     <div class="category-strip" id="categoryStrip">${catsHTML}</div>
     <div class="video-feed">${videosHTML}</div>`;
 
-  page.querySelectorAll('.cat-pill').forEach(btn => btn.addEventListener('click', () => { activeCategory = btn.dataset.cat; renderHome(); }));
-  page.querySelectorAll('.video-card').forEach(card => card.addEventListener('click', () => openVideoModal(card.dataset.videoId)));
+  page.querySelectorAll('.cat-pill').forEach(btn => btn.addEventListener('click', () => {
+    if (guardBan()) return;
+    activeCategory = btn.dataset.cat;
+    renderHome();
+  }));
+  page.querySelectorAll('.video-card').forEach(card => card.addEventListener('click', () => {
+    if (guardBan()) return;
+    openVideoModal(card.dataset.videoId);
+  }));
 }
 
 /* ================================================================
    REWARD
    ================================================================ */
 function renderReward() {
+  if (guardBan()) return;
   const page = document.getElementById('page-reward');
+  if (!page) return;
   const reason = getBlockReason();
   if (reason) { renderBlockedScreen(page, reason); return; }
 
@@ -800,11 +870,13 @@ function renderReward() {
   document.getElementById('btnEarnCoins').addEventListener('click', openEarnCoinsModal);
   page.querySelectorAll('[data-reward-action="unlock"]').forEach(btn => btn.addEventListener('click', (e) => {
     e.stopPropagation();
+    if (guardBan()) return;
     handleRewardUnlock(btn.dataset.rewardId);
   }));
 }
 
 async function handleRewardUnlock(rewardId) {
+  if (guardBan()) return;
   const r = state.rewards.find(x => x.id === rewardId);
   if (!r) return toast('রিওয়ার্ড পাওয়া যায়নি', 'error');
   const coins = getUserCoins();
@@ -857,6 +929,7 @@ function openRewardVideoModal(reward) {
     onMount: (box, root) => {
       const btn = box.querySelector('#btnRewardWatchVideo');
       btn.addEventListener('click', async () => {
+        if (guardBan()) return;
         btn.disabled = true;
         try {
           const result = await createUnlockToken(currentUser.id, {
@@ -897,7 +970,9 @@ function openRewardVideoModal(reward) {
    CHANNEL
    ================================================================ */
 function renderChannel() {
+  if (guardBan()) return;
   const page = document.getElementById('page-channel');
+  if (!page) return;
   const reason = getBlockReason();
   if (reason) { renderBlockedScreen(page, reason); return; }
 
@@ -918,8 +993,10 @@ function renderChannel() {
    SETTINGS
    ================================================================ */
 function renderSettings() {
+  if (guardBan()) return;
   refreshUserFromTelegram();
   const page = document.getElementById('page-settings');
+  if (!page) return;
   const reason = getBlockReason();
   if (reason) { renderBlockedScreen(page, reason); return; }
 
@@ -1082,14 +1159,14 @@ function popModal(el) {
 }
 
 /* ================================================================
-   VIDEO MODAL — AD / UNLOCK FLOW (Monetag + 5s inter-ad delay)
+   VIDEO MODAL — AD / UNLOCK FLOW
    ================================================================ */
 let adFlowToken = 0;
 
 function openVideoModal(videoId) {
+  if (guardBan()) return;
   const v = state.videos.find(x => x.id === videoId);
   if (!v) return toast('ভিডিও পাওয়া যায়নি', 'error');
-  if (isBanned()) return toast('আপনি ব্যান হয়েছেন', 'error');
   const reason = getBlockReason();
   if (reason) return toast(reason === 'expiry' ? 'সার্ভিস মেয়াদ শেষ' : 'মেইনটেন্যান্স চলছে', 'error');
   const L = state.settings.buttonLabels;
@@ -1113,6 +1190,7 @@ function openVideoModal(videoId) {
       const btnCoin = box.querySelector('#btnCoinUnlock');
       btnStart.addEventListener('click', () => runAdFlow(v, adArea, btnStart, btnCoin, root));
       btnCoin.addEventListener('click', async () => {
+        if (guardBan()) return;
         const coinsNow = getUserCoins();
         if (coinsNow < state.settings.unlockCoins) return toast('পর্যাপ্ত কয়েন নেই', 'error');
         setUserCoins(coinsNow - state.settings.unlockCoins);
@@ -1120,7 +1198,7 @@ function openVideoModal(videoId) {
         renderHeader();
         toast('কয়েন দিয়ে আনলক সফল', 'success');
         popModal(root);
-        await deliverVideoToBot2(v);
+        await deliverVideoToBot2(v, { viaCoins: true });
       });
     }
   });
@@ -1145,9 +1223,18 @@ async function runInterAdCountdown(countdownArea, seconds, token) {
 }
 
 async function runAdFlow(v, adArea, btnStart, btnCoin, modalRoot) {
+  if (guardBan()) return;
   const token = ++adFlowToken;
   const adCount = getVideoAdCount(v);
   const interDelay = getInterAdDelaySeconds();
+
+  activeAdSession = {
+    videoId: v.id,
+    startedAt: Date.now(),
+    adsCompleted: 0,
+    adsRequired: adCount,
+    completed: false
+  };
 
   btnStart.disabled = true;
   btnCoin.disabled = true;
@@ -1190,7 +1277,6 @@ async function runAdFlow(v, adArea, btnStart, btnCoin, modalRoot) {
     fill.style.width = '0%';
     renderDots(i - 1, i - 1);
 
-    // Try Monetag rewarded ad first
     let monetagOk = false;
     if (typeof window.show_12384297 === 'function') {
       try {
@@ -1202,7 +1288,6 @@ async function runAdFlow(v, adArea, btnStart, btnCoin, modalRoot) {
     }
     if (token !== adFlowToken) return;
 
-    // Show progress bar for user feedback
     status.textContent = monetagOk ? 'বিজ্ঞাপন সম্পন্ন…' : 'অ্যাড চলছে…';
     const duration = monetagOk ? 450 : (1600 + Math.random() * 400);
     const startTime = performance.now();
@@ -1221,12 +1306,13 @@ async function runAdFlow(v, adArea, btnStart, btnCoin, modalRoot) {
     if (document.hidden && Math.random() < 0.25) {
       status.textContent = 'সন্দেহজনক আচরণ — আবার চেষ্টা করুন';
       toast('সন্দেহজনক আচরণ শনাক্ত', 'error');
-      trackUserEvent('suspicious', { videoId: v.id, reason: 'tab_switch' });
+      logSuspicious('tab_switch_during_ad', v.id);
       adFlowToken++;
       return;
     }
 
     trackUserEvent('ad', { videoId: v.id });
+    if (activeAdSession) activeAdSession.adsCompleted++;
     renderDots(-1, i);
 
     if (i < adCount) {
@@ -1238,6 +1324,7 @@ async function runAdFlow(v, adArea, btnStart, btnCoin, modalRoot) {
 
   if (token !== adFlowToken) return;
 
+  if (activeAdSession) activeAdSession.completed = true;
   trackUserEvent('unlock', { videoId: v.id, videoTitle: v.title });
 
   adArea.innerHTML = `
@@ -1248,16 +1335,30 @@ async function runAdFlow(v, adArea, btnStart, btnCoin, modalRoot) {
 
   const btnDeliver = adArea.querySelector('#btnDeliverVideo');
   btnDeliver.addEventListener('click', async () => {
+    if (guardBan()) return;
     popModal(modalRoot);
-    await deliverVideoToBot2(v);
+    await deliverVideoToBot2(v, { viaAds: true });
   });
 }
 
 /* ================================================================
-   DELIVER VIDEO (fresh token each time)
+   DELIVER VIDEO — strict bypass prevention
    ================================================================ */
-async function deliverVideoToBot2(video) {
+async function deliverVideoToBot2(video, options) {
+  if (guardBan()) return;
+  options = options || {};
   if (!video) return toast('ভিডিও পাওয়া যায়নি', 'error');
+
+  if (options.viaAds) {
+    if (!activeAdSession
+        || activeAdSession.videoId !== video.id
+        || !activeAdSession.completed
+        || activeAdSession.adsCompleted < activeAdSession.adsRequired) {
+      logSuspicious('bypass_ad_unlock', video.id);
+      toast('সব অ্যাড সম্পূর্ণ করুন', 'error');
+      return;
+    }
+  }
 
   const fresh = state.videos.find(v => v.id === video.id) || video;
 
@@ -1300,12 +1401,15 @@ async function deliverVideoToBot2(video) {
   fresh.views = (Number(fresh.views) || 0) + 1;
   trackUserEvent('view', { videoId: fresh.id });
   toast('বট ২-এ পাঠানো হচ্ছে…', 'success');
+
+  if (options.viaAds) activeAdSession = null;
 }
 
 /* ================================================================
-   EARN COINS (Monetag rewarded ad)
+   EARN COINS
    ================================================================ */
 function openEarnCoinsModal() {
+  if (guardBan()) return;
   pushModal({
     title: 'কয়েন আয় করুন',
     bodyHTML: `<p class="modal-sub">একটি অ্যাড দেখে <b>${state.settings.coinsPerAd}</b> কয়েন আয় করুন।</p>
@@ -1315,10 +1419,10 @@ function openEarnCoinsModal() {
       const area = box.querySelector('#earnAdArea');
       const btn = box.querySelector('#btnEarnStart');
       btn.addEventListener('click', async () => {
+        if (guardBan()) return;
         btn.disabled = true;
         const token = ++adFlowToken;
 
-        // Try Monetag first
         let monetagOk = false;
         if (typeof window.show_12384297 === 'function') {
           area.innerHTML = `<div class="ad-flow-wrap">
@@ -1384,6 +1488,7 @@ function openAdminHub() {
     { key: 'ads', ico: '⚙️', label: 'কয়েন ও ৩০-মিনিট টাইমার' },
     { key: 'channel', ico: '📢', label: 'চ্যানেল ও রিওয়ার্ড' },
     { key: 'userdetail', ico: '👤', label: 'ইউজার ডিটেইল' },
+    { key: 'thumbpost', ico: '📸', label: 'থাম্বনেইল পোস্ট (Bot 1)' },
     { key: 'system', ico: '🛠️', label: 'সিস্টেম কন্ট্রোল' },
     { key: 'labels', ico: '🔤', label: 'বাটন নাম পরিবর্তন' },
     { key: 'ban', ico: '🛡️', label: 'অ্যান্টি-চিট / ব্যান' }
@@ -1407,6 +1512,7 @@ function openAdminPage(key) {
     case 'ads': return adminCoinsSettings();
     case 'channel': return adminChannelReward();
     case 'userdetail': return adminUserDetail();
+    case 'thumbpost': return adminThumbnailPost();
     case 'system': return adminSystemControl();
     case 'labels': return adminLabels();
     case 'ban': return adminBan();
@@ -1449,7 +1555,7 @@ function adminDashboard() {
 }
 
 /* ================================================================
-   ADMIN — AD CONTROL (GLOBAL)
+   ADMIN — AD CONTROL
    ================================================================ */
 function adminAdControl() {
   const s = state.settings;
@@ -1553,6 +1659,10 @@ function adminUpload() {
         <input type="number" id="upAdCount" min="0" placeholder="খালি রাখলে ডিফল্ট ব্যবহার হবে">
       </div>
 
+      <div class="admin-field">
+        <label><input type="checkbox" id="upFeatured" style="width:auto;margin-right:6px;"> ফিচার্ড হিসেবে চিহ্নিত করুন</label>
+      </div>
+
       <button class="btn-primary" type="button" id="btnUpload">ভিডিও আপলোড করুন</button>
       <div class="admin-status-msg" id="upStatus"></div>
     </div>`, {
@@ -1608,6 +1718,7 @@ function adminUpload() {
         const adCountRaw = root.querySelector('#upAdCount').value.trim();
         const adCountParsed = adCountRaw ? parseInt(adCountRaw, 10) : null;
         const adCount = (Number.isFinite(adCountParsed) && adCountParsed > 0) ? adCountParsed : null;
+        const featured = !!root.querySelector('#upFeatured').checked;
 
         if (!title) { status.textContent = 'শিরোনাম প্রয়োজন'; status.classList.add('err'); return; }
         if (!msgRaw) { status.textContent = 'মেসেজ লিংক / ID / file_id প্রয়োজন'; status.classList.add('err'); return; }
@@ -1630,7 +1741,8 @@ function adminUpload() {
           fileId: parsed.type === 'file_id' ? parsed.value : null,
           category: cat,
           views,
-          adCount
+          adCount,
+          featured
         };
         state.videos.unshift(newV);
         saveState();
@@ -1640,6 +1752,7 @@ function adminUpload() {
         root.querySelector('#upMsg').value = '';
         root.querySelector('#upViews').value = '0';
         root.querySelector('#upAdCount').value = '';
+        root.querySelector('#upFeatured').checked = false;
         root.querySelector('#upThumbPreview').innerHTML = '';
         root.querySelector('#upUploadStatus').textContent = '';
         root.querySelector('#upGalleryInput').value = '';
@@ -1734,29 +1847,83 @@ function adminBulkAds() {
 }
 
 /* ================================================================
-   ADMIN — MANAGE / DELETE
+   ADMIN — MANAGE / DELETE (with pin + inline edits)
    ================================================================ */
 function adminManage() {
-  const render = () => state.videos.map(v => `<div class="admin-list-row">
+  const render = () => state.videos.map(v => `<div class="admin-list-row stacked">
     <div class="row-main">
       <span class="row-title">${esc(v.title)}</span>
-      <span class="row-sub">${esc(v.category)} · 👁 ${formatViews(v.views)} · ${esc(videoRefLabel(v))} · ${v.adCount || 'ডিফল্ট'}</span>
+      <span class="row-sub">${esc(v.category)} · ${v.featured ? '⭐ ফিচার্ড' : 'সাধারণ'} · ${esc(videoRefLabel(v))}</span>
     </div>
-    <div class="admin-row-actions"><button class="admin-mini-btn danger" type="button" data-del="${esc(v.id)}">ডিলিট</button></div>
+    <div class="row-edit-actions">
+      <input type="number" class="admin-inline-input" value="${Number(v.views) || 0}" data-edit-views="${esc(v.id)}" title="ভিউ" min="0">
+      <input type="number" class="admin-inline-input" value="${v.adCount || ''}" data-edit-adcount="${esc(v.id)}" title="অ্যাড" min="0" placeholder="ডিফল্ট">
+      <button class="admin-mini-btn ${v.featured ? 'active' : ''}" type="button" data-pin="${esc(v.id)}">${v.featured ? '⭐' : '☆'}</button>
+      <button class="admin-mini-btn danger" type="button" data-del="${esc(v.id)}">ডিলিট</button>
+    </div>
   </div>`).join('') || `<div class="empty-state"><div class="empty-ico">🎬</div><div>কোন ভিডিও নেই</div></div>`;
 
   pushOverlay(`${overlayHeaderHTML('ভিডিও ম্যানেজ / ডিলিট')}
-    <div class="admin-card"><div id="manageList">${render()}</div></div>`, {
+    <div class="admin-card">
+      <h4 class="admin-section-title">ভিডিও তালিকা (ভিউ / অ্যাড ইনলাইন এডিট)</h4>
+      <div id="manageList">${render()}</div>
+    </div>`, {
     onMount: (root) => {
-      root.addEventListener('click', (e) => {
-        const btn = e.target.closest('[data-del]');
-        if (!btn) return;
-        if (!confirm('এই ভিডিওটি ডিলিট করবেন?')) return;
-        state.videos = state.videos.filter(v => v.id !== btn.dataset.del);
-        saveState();
-        root.querySelector('#manageList').innerHTML = render();
-        toast('ভিডিও ডিলিট হয়েছে', 'success');
-        if (currentTab === 'home') renderHome();
+      const listEl = root.querySelector('#manageList');
+
+      listEl.addEventListener('click', (e) => {
+        const pinBtn = e.target.closest('[data-pin]');
+        if (pinBtn) {
+          const v = state.videos.find(x => x.id === pinBtn.dataset.pin);
+          if (v) {
+            v.featured = !v.featured;
+            saveState();
+            listEl.innerHTML = render();
+            if (currentTab === 'home') renderHome();
+            toast(v.featured ? 'ফিচার্ড হয়েছে' : 'আনপিন হয়েছে', 'success');
+          }
+          return;
+        }
+        const delBtn = e.target.closest('[data-del]');
+        if (delBtn) {
+          if (!confirm('এই ভিডিওটি ডিলিট করবেন?')) return;
+          state.videos = state.videos.filter(v => v.id !== delBtn.dataset.del);
+          saveState();
+          listEl.innerHTML = render();
+          toast('ভিডিও ডিলিট হয়েছে', 'success');
+          if (currentTab === 'home') renderHome();
+        }
+      });
+
+      listEl.addEventListener('change', (e) => {
+        const el = e.target;
+        if (el.matches('[data-edit-views]')) {
+          const id = el.dataset.editViews;
+          const v = state.videos.find(x => x.id === id);
+          if (v) {
+            const n = parseInt(el.value, 10);
+            if (Number.isFinite(n) && n >= 0) {
+              v.views = n;
+              saveState();
+              toast('ভিউ আপডেট হয়েছে', 'success');
+              if (currentTab === 'home') renderHome();
+            }
+          }
+        }
+        if (el.matches('[data-edit-adcount]')) {
+          const id = el.dataset.editAdcount;
+          const v = state.videos.find(x => x.id === id);
+          if (v) {
+            const raw = el.value.trim();
+            if (!raw) { v.adCount = null; saveState(); }
+            else {
+              const n = parseInt(raw, 10);
+              if (Number.isFinite(n) && n > 0) { v.adCount = n; saveState(); }
+            }
+            toast('অ্যাড সংখ্যা আপডেট হয়েছে', 'success');
+            if (currentTab === 'home') renderHome();
+          }
+        }
       });
     }
   });
@@ -2044,27 +2211,30 @@ function adminChannelReward() {
    ADMIN — USER DETAIL
    ================================================================ */
 function adminUserDetail() {
-  const users = Object.values(state.userStats || {})
+  const allUsers = Object.values(state.userStats || {})
     .filter(u => normalizeId(u.id) !== ADMIN_NUMERIC_ID_STR)
     .sort((a, b) => (b.lastSeen || 0) - (a.lastSeen || 0));
 
-  const renderList = () => {
+  const renderList = (users) => {
     if (users.length === 0) {
-      return `<div class="empty-state"><div class="empty-ico">👤</div><div>এখনো কোন ইউজার ট্র্যাক হয়নি</div></div>`;
+      return `<div class="empty-state"><div class="empty-ico">👤</div><div>কোন ইউজার পাওয়া যায়নি</div></div>`;
     }
     return users.map(u => {
       const name = [u.first_name, u.last_name].filter(Boolean).join(' ') || ('User #' + u.id);
       const uname = u.username ? '@' + u.username : '—';
       const isB = state.bannedUsers.some(b => normalizeId(b) === normalizeId(u.id));
-      const badge = isB ? '<span class="user-list-badge banned">BANNED</span>' : '';
+      const susp = Number(u.suspiciousAttempts) > 0;
+      let badges = '';
+      if (isB) badges += '<span class="user-list-badge banned">BANNED</span>';
+      if (susp) badges += ' <span class="user-list-badge suspicious">⚠️ ' + (Number(u.suspiciousAttempts) || 0) + '</span>';
       const initial = (u.first_name || 'U')[0].toUpperCase();
-      return `<div class="user-list-row" data-user-id="${esc(u.id)}">
+      return `<div class="user-list-row ${susp ? 'suspicious' : ''}" data-user-id="${esc(u.id)}">
         <div class="user-list-avatar">${esc(initial)}</div>
         <div class="user-list-info">
           <span class="user-list-name">${esc(name)}</span>
           <span class="user-list-sub">${esc(uname)} · ID: ${esc(u.id)} · ${formatWhen(u.lastSeen)}</span>
         </div>
-        ${badge}
+        ${badges}
       </div>`;
     }).join('');
   };
@@ -2075,19 +2245,36 @@ function adminUserDetail() {
         <label>সার্চ (নাম, ইউজারনেম বা ID)</label>
         <input type="text" id="udSearch" placeholder="খুঁজুন...">
       </div>
-      <h4 class="admin-section-title">মোট ইউজার: <b>${users.length}</b></h4>
-      <div id="udList">${renderList()}</div>
+      <div class="admin-field" style="margin-bottom:8px">
+        <label><input type="checkbox" id="udOnlySuspicious" style="width:auto;margin-right:6px;"> ⚠️ শুধু সন্দেহজনক ইউজার দেখান</label>
+      </div>
+      <h4 class="admin-section-title">মোট ইউজার: <b>${allUsers.length}</b></h4>
+      <div id="udList">${renderList(allUsers)}</div>
     </div>`, {
     onMount: (root) => {
       const searchEl = root.querySelector('#udSearch');
+      const filterEl = root.querySelector('#udOnlySuspicious');
       const listEl = root.querySelector('#udList');
-      searchEl.addEventListener('input', () => {
-        const q = searchEl.value.trim().toLowerCase();
-        listEl.querySelectorAll('.user-list-row').forEach(row => {
-          const txt = (row.textContent || '').toLowerCase();
-          row.style.display = !q || txt.includes(q) ? '' : 'none';
-        });
-      });
+
+      const applyFilters = () => {
+        const q = (searchEl.value || '').trim().toLowerCase();
+        const onlySusp = !!filterEl.checked;
+        let filtered = allUsers;
+        if (onlySusp) {
+          filtered = filtered.filter(u => (Number(u.suspiciousAttempts) || 0) > 0);
+        }
+        if (q) {
+          filtered = filtered.filter(u => {
+            const txt = (u.first_name + ' ' + u.last_name + ' ' + (u.username || '') + ' ' + u.id).toLowerCase();
+            return txt.includes(q);
+          });
+        }
+        listEl.innerHTML = renderList(filtered);
+      };
+
+      searchEl.addEventListener('input', applyFilters);
+      filterEl.addEventListener('change', applyFilters);
+
       listEl.addEventListener('click', (e) => {
         const row = e.target.closest('[data-user-id]');
         if (!row) return;
@@ -2106,12 +2293,22 @@ function openUserInspectPopup(userId) {
   const uname = u.username ? '@' + u.username : '—';
   const isB = state.bannedUsers.some(b => normalizeId(b) === normalizeId(uid));
   const unlocked = Array.isArray(u.unlockedVideos) ? u.unlockedVideos.slice().reverse() : [];
+  const suspLog = Array.isArray(u.suspiciousLog) ? u.suspiciousLog.slice().reverse() : [];
+  const currentCoins = Number(coinsMap[uid] || 0);
 
   const unlockedHTML = unlocked.length === 0
     ? `<p class="modal-sub" style="margin:0">এখনো কোন ভিডিও আনলক করা হয়নি</p>`
     : unlocked.map(item => `<div class="user-unlock-item">
         <span class="unlock-title">${esc(item.videoTitle || item.videoId || '—')}</span>
         <span class="unlock-when">${esc(formatWhen(item.ts))}</span>
+      </div>`).join('');
+
+  const suspHTML = suspLog.length === 0
+    ? `<p class="modal-sub" style="margin:0">কোন সন্দেহজনক আচরণ পাওয়া যায়নি</p>`
+    : suspLog.map(s => `<div class="suspicious-log-item">
+        <strong>${esc(s.reason || 'unknown')}</strong>
+        ${s.videoId ? ' · video: ' + esc(s.videoId) : ''}
+        <br>${esc(formatWhen(s.ts))}
       </div>`).join('');
 
   pushModal({
@@ -2145,8 +2342,16 @@ function openUserInspectPopup(userId) {
         </div>
       </div>
       <div class="user-detail-section">
-        <div class="user-detail-label">সন্দেহজনক আচরণ</div>
-        <div class="user-detail-value" style="color:${Number(u.suspiciousAttempts) > 0 ? '#DC2626' : '#16A34A'}">${Number(u.suspiciousAttempts) || 0}</div>
+        <div class="user-detail-label">কয়েন</div>
+        <div class="user-detail-value" id="userCoinsDisplay">🪙 ${currentCoins}</div>
+        <div style="display:flex;gap:6px;margin-top:8px;">
+          <input type="number" id="coinAdjInput" placeholder="পরিবর্তন (যেমন -50 বা 100)" style="flex:1;padding:8px;border-radius:8px;border:1px solid #CBD5E1;">
+          <button class="admin-mini-btn" type="button" id="btnApplyCoinAdj">প্রয়োগ</button>
+        </div>
+      </div>
+      <div class="user-detail-section">
+        <div class="user-detail-label">সন্দেহজনক আচরণ (মোট: ${Number(u.suspiciousAttempts) || 0})</div>
+        ${suspHTML}
       </div>
       <div class="user-detail-section">
         <div class="user-detail-label">আনলকড ভিডিও</div>
@@ -2162,6 +2367,22 @@ function openUserInspectPopup(userId) {
       box.querySelector('#btnCopyUserId').addEventListener('click', async () => {
         try { await navigator.clipboard.writeText(uid); toast('ID কপি হয়েছে', 'success'); }
         catch (e) { toast('কপি ব্যর্থ', 'error'); }
+      });
+      const adjBtn = box.querySelector('#btnApplyCoinAdj');
+      const adjInput = box.querySelector('#coinAdjInput');
+      const coinsDisp = box.querySelector('#userCoinsDisplay');
+      adjBtn.addEventListener('click', () => {
+        const delta = parseInt(adjInput.value, 10);
+        if (!Number.isFinite(delta) || delta === 0) {
+          toast('সঠিক সংখ্যা দিন', 'error');
+          return;
+        }
+        const newCoins = Math.max(0, (Number(coinsMap[uid]) || 0) + delta);
+        coinsMap[uid] = newCoins;
+        saveCoins();
+        coinsDisp.textContent = '🪙 ' + newCoins;
+        adjInput.value = '';
+        toast('কয়েন আপডেট হয়েছে', 'success');
       });
       box.querySelector('#btnInspectBan').addEventListener('click', () => {
         const nowBanned = state.bannedUsers.some(b => normalizeId(b) === normalizeId(uid));
@@ -2182,7 +2403,201 @@ function openUserInspectPopup(userId) {
 }
 
 /* ================================================================
-   ADMIN — SYSTEM CONTROL (notice / maintenance / expiry / export)
+   ADMIN — THUMBNAIL POST BUILDER (Bot 1)
+   ================================================================ */
+function adminThumbnailPost() {
+  const videoOpts = state.videos.map(v => `<option value="${esc(v.id)}">${esc(v.title)}</option>`).join('');
+  const apiKeyVal = esc(state.settings.imgbbApiKey || DEFAULT_IMGBB_API_KEY);
+
+  const customRowHTML = () => `
+    <div class="custom-btn-row">
+      <input type="text" placeholder="লেবেল" class="custom-btn-label">
+      <input type="text" placeholder="https://..." class="custom-btn-url">
+      <button type="button" class="admin-mini-btn danger" data-remove-custom>✕</button>
+    </div>`;
+
+  pushOverlay(`${overlayHeaderHTML('থাম্বনেইল পোস্ট (Bot 1)')}
+    <div class="admin-card">
+      <div class="admin-field">
+        <label>ছবি</label>
+        <div class="imgbb-block">
+          <div class="imgbb-actions">
+            <button type="button" class="btn-secondary" id="btnPostPickImage">🖼️ গ্যালারি থেকে ছবি</button>
+            <input type="file" id="postGalleryInput" accept="image/*" style="display:none">
+          </div>
+          <div class="imgbb-status" id="postUploadStatus"></div>
+          <div class="imgbb-preview" id="postThumbPreview"></div>
+          <details class="imgbb-config-details">
+            <summary>ImgBB কনফিগ / সরাসরি URL</summary>
+            <label class="config-label">ImgBB API Key</label>
+            <input type="text" id="postImgbbApiKey" value="${apiKeyVal}">
+            <label class="config-label">অথবা সরাসরি ছবির URL</label>
+            <input type="url" id="postPhotoUrl" placeholder="https://...">
+          </details>
+        </div>
+      </div>
+
+      <div class="admin-field">
+        <label>ক্যাপশন / টেক্সট</label>
+        <textarea id="postCaption" rows="4" placeholder="পোস্টের টেক্সট..."></textarea>
+      </div>
+
+      <div class="admin-field">
+        <label>টার্গেট চ্যাট ID (খালি = এডমিনের নিজের চ্যাটে প্রিভিউ)</label>
+        <input type="text" id="postChatId" placeholder="যেমন: 9260106248 অথবা -100xxxxxxxxx">
+      </div>
+    </div>
+
+    <div class="admin-card mt-3">
+      <h4 class="admin-section-title">বাটন সেটআপ</h4>
+      <p class="modal-sub" style="margin:0 0 10px">"সব ভিডিও দেখুন" বাটন স্বয়ংক্রিয়ভাবে যুক্ত হবে।</p>
+
+      <div class="admin-field">
+        <label>ভিডিও কার্ড বাটন (ঐচ্ছিক)</label>
+        <select id="postVideoSelect">
+          <option value="">— কোনটি না —</option>
+          ${videoOpts}
+        </select>
+      </div>
+
+      <h4 class="admin-section-title">কাস্টম বাটন</h4>
+      <div id="customBtnList"></div>
+      <button type="button" class="btn-secondary" id="btnAddCustomBtn">➕ কাস্টম বাটন যোগ করুন</button>
+    </div>
+
+    <div class="admin-card mt-3">
+      <button type="button" class="btn-primary" id="btnSendPost">📤 পোস্ট পাঠান</button>
+      <div class="admin-status-msg" id="postSendStatus"></div>
+    </div>`, {
+    onMount: (root) => {
+      const btnPick = root.querySelector('#btnPostPickImage');
+      const fileInput = root.querySelector('#postGalleryInput');
+      const uploadStatus = root.querySelector('#postUploadStatus');
+      const previewEl = root.querySelector('#postThumbPreview');
+      const apiKeyInput = root.querySelector('#postImgbbApiKey');
+      const photoUrlInput = root.querySelector('#postPhotoUrl');
+      const customList = root.querySelector('#customBtnList');
+      const sendStatus = root.querySelector('#postSendStatus');
+
+      btnPick.addEventListener('click', () => fileInput.click());
+
+      fileInput.addEventListener('change', async () => {
+        const file = fileInput.files && fileInput.files[0];
+        if (!file) return;
+        uploadStatus.textContent = '⏳ আপলোড হচ্ছে…';
+        uploadStatus.className = 'imgbb-status uploading';
+        previewEl.innerHTML = '';
+        try {
+          const url = await uploadThumbnailToImgBB(file, apiKeyInput.value, state.settings.imgbbApiUrl);
+          photoUrlInput.value = url;
+          previewEl.innerHTML = `<img src="${esc(url)}" alt="Preview">`;
+          uploadStatus.textContent = '✅ সফলভাবে আপলোড হয়েছে';
+          uploadStatus.className = 'imgbb-status success';
+          if (apiKeyInput.value && apiKeyInput.value.trim() !== state.settings.imgbbApiKey) {
+            state.settings.imgbbApiKey = apiKeyInput.value.trim();
+            saveState();
+          }
+        } catch (err) {
+          uploadStatus.textContent = '❌ ' + (err && err.message ? err.message : 'আপলোড ব্যর্থ');
+          uploadStatus.className = 'imgbb-status error';
+        }
+      });
+
+      photoUrlInput.addEventListener('input', () => {
+        const url = photoUrlInput.value.trim();
+        if (url && /^https?:\/\//i.test(url)) {
+          previewEl.innerHTML = `<img src="${esc(url)}" alt="Preview">`;
+        } else {
+          previewEl.innerHTML = '';
+        }
+      });
+
+      const addRow = () => {
+        const wrap = document.createElement('div');
+        wrap.innerHTML = customRowHTML();
+        customList.appendChild(wrap.firstElementChild);
+      };
+      root.querySelector('#btnAddCustomBtn').addEventListener('click', addRow);
+
+      customList.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-remove-custom]');
+        if (!btn) return;
+        const row = btn.closest('.custom-btn-row');
+        if (row) row.remove();
+      });
+
+      root.querySelector('#btnSendPost').addEventListener('click', async () => {
+        sendStatus.className = 'admin-status-msg';
+        const photoUrl = photoUrlInput.value.trim();
+        const caption = root.querySelector('#postCaption').value.trim();
+        const chatIdRaw = root.querySelector('#postChatId').value.trim();
+        const videoId = root.querySelector('#postVideoSelect').value;
+
+        if (!photoUrl) {
+          sendStatus.textContent = 'ছবি প্রয়োজন';
+          sendStatus.classList.add('err');
+          return;
+        }
+
+        const buttons = [];
+        buttons.push({
+          text: 'সব ভিডিও দেখুন',
+          url: `${MINI_APP_DIRECT_LINK}?startapp=home`
+        });
+        if (videoId) {
+          buttons.push({
+            text: 'ভিডিওটি দেখুন',
+            url: `${MINI_APP_DIRECT_LINK}?startapp=vid_${videoId}`
+          });
+        }
+
+        customList.querySelectorAll('.custom-btn-row').forEach(row => {
+          const label = (row.querySelector('.custom-btn-label').value || '').trim();
+          const url = (row.querySelector('.custom-btn-url').value || '').trim();
+          if (label && url) {
+            buttons.push({ text: label, url });
+          }
+        });
+
+        const chatId = chatIdRaw ? (Number.isFinite(Number(chatIdRaw)) ? Number(chatIdRaw) : chatIdRaw) : null;
+
+        sendStatus.textContent = '⏳ পাঠানো হচ্ছে…';
+        sendStatus.classList.remove('err');
+        sendStatus.classList.add('ok');
+
+        try {
+          const res = await fetch(BOT_SERVER_URL + '/send-post', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              photo_url: photoUrl,
+              caption,
+              chat_id: chatId,
+              buttons
+            })
+          });
+          let payload = null;
+          try { payload = await res.json(); } catch (e) { payload = null; }
+          if (res.ok && payload && payload.ok) {
+            sendStatus.textContent = '✅ পোস্ট সফলভাবে পাঠানো হয়েছে!';
+            sendStatus.className = 'admin-status-msg ok';
+            toast('পোস্ট পাঠানো হয়েছে', 'success');
+          } else {
+            const errMsg = (payload && payload.error) ? payload.error : ('HTTP ' + res.status);
+            sendStatus.textContent = '❌ ' + errMsg;
+            sendStatus.className = 'admin-status-msg err';
+          }
+        } catch (err) {
+          sendStatus.textContent = '❌ ' + (err && err.message ? err.message : 'নেটওয়ার্ক সমস্যা');
+          sendStatus.className = 'admin-status-msg err';
+        }
+      });
+    }
+  });
+}
+
+/* ================================================================
+   ADMIN — SYSTEM CONTROL
    ================================================================ */
 function adminSystemControl() {
   const notice = state.settings.noticeBanner || { enabled: false, text: '' };
@@ -2239,9 +2654,11 @@ function adminSystemControl() {
     </div>
 
     <div class="admin-card mt-3">
-      <h4 class="admin-section-title">ডেটা এক্সপোর্ট / টেস্ট</h4>
-      <p class="modal-sub" style="margin:0 0 10px">সব স্টেট (ভিডিও, ইউজার, সেটিংস) JSON আকারে ডাউনলোড করুন বা টেস্ট ডেটা তৈরি করুন।</p>
+      <h4 class="admin-section-title">ডেটা এক্সপোর্ট / রিসেট / টেস্ট</h4>
+      <p class="modal-sub" style="margin:0 0 10px">সব স্টেট JSON আকারে ডাউনলোড করুন, বা অ্যানালিটিক্স/ইউজার স্ট্যাটস রিসেট করুন।</p>
       <button class="btn-secondary" type="button" id="btnExportData" style="margin-bottom:8px">📥 এক্সপোর্ট (JSON)</button>
+      <button class="btn-ghost" type="button" id="btnResetAnalytics" style="margin-bottom:8px">🧹 অ্যানালিটিক্স ও ইউজার স্ট্যাটস রিসেট</button>
+      <button class="btn-ghost" type="button" id="btnResetDemoVideos" style="margin-bottom:8px">🧹 টেস্ট ভিডিও (ডেমো) ক্লিয়ার</button>
       <button class="btn-ghost" type="button" id="btnSeedTestData">🧪 টেস্ট ডেটা সিড করুন (৫ ভিডিও)</button>
       <div class="admin-status-msg" id="sysDataStatus"></div>
     </div>`, {
@@ -2315,6 +2732,26 @@ function adminSystemControl() {
         }
       });
 
+      root.querySelector('#btnResetAnalytics').addEventListener('click', () => {
+        if (!confirm('অ্যানালিটিক্স ও ইউজার স্ট্যাটস রিসেট করবেন? (ভিডিও/সেটিংস অক্ষত থাকবে)')) return;
+        state.analytics = { totalAdsWatched: 0, totalUnlocks: 0, totalVideosViewed: 0 };
+        state.userStats = {};
+        saveState();
+        dataStatus.textContent = 'অ্যানালিটিক্স ও ইউজার স্ট্যাটস রিসেট সম্পন্ন';
+        dataStatus.className = 'admin-status-msg ok';
+        toast('রিসেট সম্পন্ন', 'success');
+      });
+
+      root.querySelector('#btnResetDemoVideos').addEventListener('click', () => {
+        if (!confirm('শুধুমাত্র ডেমো ভিডিও (v_demo_*) রিমুভ করবেন?')) return;
+        state.videos = state.videos.filter(v => !String(v.id).startsWith('v_demo_'));
+        saveState();
+        dataStatus.textContent = 'ডেমো ভিডিও ক্লিয়ার সম্পন্ন';
+        dataStatus.className = 'admin-status-msg ok';
+        if (currentTab === 'home') renderHome();
+        toast('ডেমো ভিডিও মুছে ফেলা হয়েছে', 'success');
+      });
+
       root.querySelector('#btnSeedTestData').addEventListener('click', () => {
         if (!confirm('৫টি টেস্ট ভিডিও যোগ করবেন?')) return;
         for (let i = 0; i < 5; i++) {
@@ -2328,7 +2765,8 @@ function adminSystemControl() {
             messageLink: 'https://t.me/c/5626980298/' + (1 + i),
             category: state.categories[1 + (i % 4)] || 'অন্যান্য',
             views: 0,
-            adCount: null
+            adCount: null,
+            featured: false
           });
         }
         saveState();
@@ -2480,19 +2918,24 @@ async function boot() {
   coinsMap = loadCoinsLocal();
   initTelegram();
   ensureExpirySettings();
+
+  if (isBanned()) {
+    showBanScreen();
+    return;
+  }
+
   renderHeader();
   renderHome();
   attachRipple();
 
   document.querySelectorAll('.nav-btn').forEach(btn => btn.addEventListener('click', () => switchTab(btn.dataset.nav)));
-  document.getElementById('headerUser').addEventListener('click', () => switchTab('settings'));
+  const hu = document.getElementById('headerUser');
+  if (hu) hu.addEventListener('click', () => switchTab('settings'));
 
   window.addEventListener('popstate', () => {
     if (modalStack.length) { popModal(modalStack[modalStack.length - 1]); return; }
     if (overlayStack.length) { popOverlay(); }
   });
-
-  if (isBanned()) toast('আপনি ব্যান হয়েছেন', 'error');
 
   handleStartParam();
 
@@ -2502,6 +2945,7 @@ async function boot() {
     if (remote) {
       state = mergeState(remote);
       ensureExpirySettings();
+      if (isBanned()) { showBanScreen(); return; }
       renderHeader();
       renderHome();
       if (currentTab === 'reward') renderReward();
@@ -2525,6 +2969,7 @@ async function boot() {
     const nowInTg = currentUser ? currentUser.inTelegram : false;
     const newId = currentUser ? normalizeId(currentUser.id) : '';
     if (changed || (!wasInTg && nowInTg) || prevId !== newId) {
+      if (isBanned()) { showBanScreen(); clearInterval(pollUser); return; }
       renderHeader();
       if (currentTab === 'settings') renderSettings();
     }
