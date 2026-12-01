@@ -57,6 +57,35 @@ img { display: block; max-width: 100%; }
 input, select, textarea { font-family: inherit; }
 ::selection { background: var(--primary-soft); color: var(--primary-hover); }
 
+/* ==================== BAN SCREEN ==================== */
+.ban-screen {
+  position: fixed;
+  inset: 0;
+  background: #FEF2F2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 40px 24px;
+  text-align: center;
+  z-index: 9999;
+  gap: 20px;
+}
+.ban-icon { font-size: 80px; line-height: 1; }
+.ban-title {
+  font-size: 24px;
+  font-weight: 800;
+  color: #991B1B;
+  margin: 0;
+}
+.ban-desc {
+  font-size: 14px;
+  color: #7F1D1D;
+  line-height: 1.6;
+  margin: 0;
+  max-width: 340px;
+}
+
 /* ==================== HEADER ==================== */
 .app-header {
   position: sticky; top: 0; z-index: 20;
@@ -226,6 +255,10 @@ input, select, textarea { font-family: inherit; }
 }
 .video-card:hover { box-shadow: var(--shadow-md); }
 .video-card:active { transform: scale(0.99); }
+.video-card.featured {
+  border-color: #FCD34D;
+  box-shadow: 0 0 0 1px #FDE68A, var(--shadow-sm);
+}
 .video-thumb {
   position: relative; width: 100%; aspect-ratio: 16/9;
   overflow: hidden;
@@ -274,6 +307,15 @@ input, select, textarea { font-family: inherit; }
   font-size: 10.5px; font-weight: 700; letter-spacing: 0.4px;
   background: var(--primary);
   color: #FFFFFF;
+}
+.video-badge-featured {
+  position: absolute; bottom: 10px; left: 10px; z-index: 3;
+  padding: 4px 10px; border-radius: 999px;
+  font-size: 10.5px; font-weight: 700; letter-spacing: 0.4px;
+  background: linear-gradient(135deg, #FBBF24, #F59E0B);
+  color: #FFFFFF;
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  box-shadow: 0 2px 8px rgba(251, 191, 36, 0.55);
 }
 .video-info {
   padding: 12px 14px 14px;
@@ -884,6 +926,10 @@ input, select, textarea { font-family: inherit; }
   display: flex; align-items: center; justify-content: space-between;
   gap: 10px;
 }
+.admin-list-row.stacked {
+  flex-direction: column;
+  align-items: stretch;
+}
 .admin-list-row .row-main {
   min-width: 0; flex: 1;
   display: flex; flex-direction: column; gap: 2px;
@@ -894,6 +940,9 @@ input, select, textarea { font-family: inherit; }
 }
 .admin-list-row .row-sub {
   font-size: 11px; color: var(--text-muted);
+}
+.admin-list-row .row-edit-actions {
+  display: flex; gap: 6px; align-items: center; margin-top: 6px; flex-wrap: wrap;
 }
 .admin-row-actions {
   display: flex; gap: 6px; flex: 0 0 auto; align-items: center;
@@ -909,6 +958,11 @@ input, select, textarea { font-family: inherit; }
   transition: background 0.15s ease;
 }
 .admin-mini-btn:hover { background: var(--surface-2); }
+.admin-mini-btn.active {
+  background: #FEF3C7;
+  border-color: #FCD34D;
+  color: #92400E;
+}
 .admin-mini-btn.danger {
   border-color: #FECACA;
   color: var(--danger);
@@ -916,7 +970,7 @@ input, select, textarea { font-family: inherit; }
 }
 .admin-mini-btn.danger:hover { background: #FECACA; }
 .admin-inline-input {
-  width: 76px;
+  width: 70px;
   padding: 6px 9px;
   border-radius: 8px;
   font-size: 12px;
@@ -1022,6 +1076,10 @@ input, select, textarea { font-family: inherit; }
   background: var(--surface-2);
   border-color: var(--primary-border);
 }
+.user-list-row.suspicious {
+  border-color: #FCD34D;
+  background: #FFFBEB;
+}
 .user-list-avatar {
   width: 38px; height: 38px;
   border-radius: 50%;
@@ -1055,6 +1113,10 @@ input, select, textarea { font-family: inherit; }
 .user-list-badge.banned {
   background: var(--danger-soft);
   color: var(--danger);
+}
+.user-list-badge.suspicious {
+  background: #FEF3C7;
+  color: #92400E;
 }
 .user-detail-section {
   padding: 12px 14px;
@@ -1110,6 +1172,48 @@ input, select, textarea { font-family: inherit; }
   color: var(--text-muted);
   font-size: 10.5px;
   flex: 0 0 auto;
+}
+.suspicious-log-item {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #FEF3C7;
+  border: 1px solid #FCD34D;
+  margin-bottom: 6px;
+  font-size: 11.5px;
+  color: #92400E;
+  line-height: 1.4;
+}
+.suspicious-log-item strong {
+  color: #78350F;
+  font-weight: 700;
+}
+
+/* ==================== CUSTOM BUTTON BUILDER ==================== */
+.custom-btn-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 8px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  margin-bottom: 8px;
+}
+.custom-btn-row input {
+  flex: 1;
+  padding: 8px 10px;
+  font-size: 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+  outline: none;
+  font-family: inherit;
+  min-width: 0;
+}
+.custom-btn-row input:focus {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px var(--primary-light);
 }
 
 /* ==================== SCROLLBAR ==================== */
