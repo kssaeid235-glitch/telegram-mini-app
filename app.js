@@ -5,12 +5,15 @@
    ================================================================ */
 const ADMIN_NUMERIC_ID = 9260106248;
 const ADMIN_NUMERIC_ID_STR = "9260106248";
-const BOT_1_USERNAME = 'Viral_Video_app_bot';
+const BOT_1_USERNAME = 'Daily_Viral_ClipsBot';
 const BOT_2_USERNAME = 'FileStoragebdbot';
 const STORAGE_CHANNEL_ID = -1005626980298;
+const DEFAULT_POST_CHANNEL_ID = -1005813043177;
+const DEFAULT_POST_CHANNEL_LINK = 'https://t.me/videoboxx24';
 const MINI_APP_URL = 'https://telegram-mini-app.kssaeid235.workers.dev';
-const MINI_APP_DIRECT_LINK = 'https://t.me/Viral_Video_app_bot/myapp';
+const MINI_APP_DIRECT_LINK = 'https://t.me/Daily_Viral_ClipsBot/myapp';
 const BOT_SERVER_URL = 'https://viral-video-bots-wjd9.onrender.com';
+
 const DEFAULT_FAKE_USERS = '10,000+';
 const DEFAULT_COINS_PER_AD = 10;
 const DEFAULT_UNLOCK_COINS = 500;
@@ -22,8 +25,8 @@ const DEFAULT_EXPIRY_DAYS = 100;
 const DEFAULT_IMGBB_API_KEY = '07beebdc2b5c76020dde2c70cc81835d';
 const DEFAULT_IMGBB_API_URL = 'https://api.imgbb.com/1/upload';
 
-const STORAGE_KEY = 'vva_state_v7';
-const COIN_STORE_KEY = 'vva_coins_v7';
+const STORAGE_KEY = 'vva_state_v9';
+const COIN_STORE_KEY = 'vva_coins_v9';
 const TOKEN_TTL_MS = 5 * 60 * 1000;
 
 const firebaseConfig = {
@@ -55,9 +58,11 @@ const DEFAULT_STATE = {
     adMode: 'sequential',
     imgbbApiKey: DEFAULT_IMGBB_API_KEY,
     imgbbApiUrl: DEFAULT_IMGBB_API_URL,
-    channelLink: 'https://t.me/Viral_Video_app_bot',
+    channelLink: 'https://t.me/videoboxx24',
     channelTitle: 'Viral Video Official',
     channelDesc: 'প্রতিদিন নতুন এক্সক্লুসিভ ভিডিও পেতে আমাদের চ্যানেলে জয়েন করুন।',
+    postChannelId: DEFAULT_POST_CHANNEL_ID,
+    postChannelLink: DEFAULT_POST_CHANNEL_LINK,
     noticeBanner: { enabled: false, text: '' },
     maintenanceMode: false,
     expiryDays: DEFAULT_EXPIRY_DAYS,
@@ -109,9 +114,7 @@ function readTelegramUserId() {
     if (!u) return '';
     if (u.id === null || u.id === undefined) return '';
     return String(u.id).trim();
-  } catch (e) {
-    return '';
-  }
+  } catch (e) { return ''; }
 }
 
 function isAdminNow() {
@@ -130,9 +133,7 @@ function isRealAdminUser() {
   return cur === ADMIN_NUMERIC_ID_STR;
 }
 
-function isInTelegram() {
-  return !!(currentUser && currentUser.inTelegram === true);
-}
+function isInTelegram() { return !!(currentUser && currentUser.inTelegram === true); }
 
 function isBanned() {
   if (!state || !currentUser) return false;
@@ -167,15 +168,12 @@ function showBanScreen() {
 }
 
 function guardBan() {
-  if (isBanned()) {
-    showBanScreen();
-    return true;
-  }
+  if (isBanned()) { showBanScreen(); return true; }
   return false;
 }
 
 /* ================================================================
-   TELEGRAM
+   TELEGRAM REFRESH
    ================================================================ */
 function refreshUserFromTelegram() {
   if (!tg || !tg.initDataUnsafe || !tg.initDataUnsafe.user) return false;
@@ -200,14 +198,14 @@ function refreshUserFromTelegram() {
 function ensureExpirySettings() {
   if (!state || !state.settings) return;
   const days = Number(state.settings.expiryDays);
-  if (!Number.isFinite(days) || days <= 0) {
-    state.settings.expiryDays = DEFAULT_EXPIRY_DAYS;
-  }
+  if (!Number.isFinite(days) || days <= 0) state.settings.expiryDays = DEFAULT_EXPIRY_DAYS;
   const last = Number(state.settings.lastRefreshAt);
   if (!Number.isFinite(last) || last <= 0) {
     state.settings.lastRefreshAt = Date.now();
     saveState();
   }
+  if (!state.settings.postChannelId) state.settings.postChannelId = DEFAULT_POST_CHANNEL_ID;
+  if (!state.settings.postChannelLink) state.settings.postChannelLink = DEFAULT_POST_CHANNEL_LINK;
 }
 
 function isExpiredNow() {
@@ -236,25 +234,14 @@ function parseVideoRef(raw) {
   if (raw === null || raw === undefined) return { type: 'none', value: null };
   const s = String(raw).trim();
   if (!s) return { type: 'none', value: null };
-
   if (/^[A-Za-z0-9_-]{40,}$/.test(s) && !/^https?:\/\//i.test(s)) {
     return { type: 'file_id', value: s };
   }
-
   const linkMatch = s.match(/t\.me\/(?:c\/)?[\w-]+\/(\d+)(?:\/)?$/);
-  if (linkMatch) {
-    return { type: 'message_id', value: parseInt(linkMatch[1], 10) };
-  }
-
+  if (linkMatch) return { type: 'message_id', value: parseInt(linkMatch[1], 10) };
   const pairMatch = s.match(/^(-?\d+)\s*:\s*(\d+)$/);
-  if (pairMatch) {
-    return { type: 'message_id', value: parseInt(pairMatch[2], 10) };
-  }
-
-  if (/^-?\d+$/.test(s)) {
-    return { type: 'message_id', value: parseInt(s, 10) };
-  }
-
+  if (pairMatch) return { type: 'message_id', value: parseInt(pairMatch[2], 10) };
+  if (/^-?\d+$/.test(s)) return { type: 'message_id', value: parseInt(s, 10) };
   return { type: 'invalid', value: s };
 }
 
@@ -299,8 +286,7 @@ function ensureUserStatsRecord() {
 }
 
 function logSuspicious(reason, videoId) {
-  const isRealAdmin = isRealAdminUser();
-  if (isRealAdmin) return;
+  if (isRealAdminUser()) return;
   const us = ensureUserStatsRecord();
   if (!us) return;
   us.suspiciousAttempts = (Number(us.suspiciousAttempts) || 0) + 1;
@@ -316,7 +302,6 @@ function logSuspicious(reason, videoId) {
 
 function trackUserEvent(kind, payload) {
   if (isRealAdminUser()) return;
-
   const us = ensureUserStatsRecord();
   if (!us) return;
 
@@ -330,9 +315,7 @@ function trackUserEvent(kind, payload) {
       videoTitle: String(payload.videoTitle || ''),
       ts: Date.now()
     });
-    if (us.unlockedVideos.length > 20) {
-      us.unlockedVideos = us.unlockedVideos.slice(-20);
-    }
+    if (us.unlockedVideos.length > 20) us.unlockedVideos = us.unlockedVideos.slice(-20);
   }
 
   if (kind === 'suspicious') {
@@ -352,11 +335,9 @@ function trackUserEvent(kind, payload) {
       .filter(k => k !== uid)
       .sort((a, b) => (state.userStats[a].lastSeen || 0) - (state.userStats[b].lastSeen || 0));
     while (Object.keys(state.userStats).length > 500 && sorted.length) {
-      const drop = sorted.shift();
-      delete state.userStats[drop];
+      delete state.userStats[sorted.shift()];
     }
   }
-
   saveState();
 }
 
@@ -379,7 +360,7 @@ async function initFirebase() {
     fbReady = true;
     return true;
   } catch (e) {
-    console.warn('[Firebase] init failed, using localStorage fallback', e);
+    console.warn('[Firebase] init failed', e);
     return false;
   }
 }
@@ -423,7 +404,7 @@ async function loadStateRemote() {
   try {
     const doc = await fbDb.collection('state').doc('global').get();
     return doc.exists ? doc.data() : null;
-  } catch (e) { console.warn('remote load failed', e); return null; }
+  } catch (e) { return null; }
 }
 
 async function loadCoinsRemote(userId) {
@@ -517,6 +498,19 @@ function generateSecureToken() {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 12);
 }
 
+function generateYmid() {
+  const ts = Date.now().toString(36);
+  let rnd = '';
+  if (window.crypto && window.crypto.getRandomValues) {
+    const arr = new Uint8Array(8);
+    window.crypto.getRandomValues(arr);
+    rnd = Array.from(arr).map(b => b.toString(16).padStart(2, '0')).join('');
+  } else {
+    rnd = Math.random().toString(36).slice(2, 14);
+  }
+  return 'S' + ts + rnd;
+}
+
 function toast(msg, type) {
   const root = document.getElementById('toastRoot');
   if (!root) return;
@@ -564,8 +558,16 @@ function getInterAdDelaySeconds() {
   return DEFAULT_INTER_AD_DELAY_SECONDS;
 }
 
+function openTelegramLink(url) {
+  if (!url) return toast('লিংক সেট করা নেই', 'error');
+  if (tg && typeof tg.openTelegramLink === 'function') {
+    try { tg.openTelegramLink(url); return; } catch (e) {}
+  }
+  window.open(url, '_blank');
+}
+
 /* ================================================================
-   IMGBB
+   IMGBB UPLOAD
    ================================================================ */
 async function uploadThumbnailToImgBB(file, apiKey, apiUrl) {
   if (!file) throw new Error('ফাইল নির্বাচন করা হয়নি');
@@ -578,8 +580,7 @@ async function uploadThumbnailToImgBB(file, apiKey, apiUrl) {
   const res = await fetch(`${baseUrl}?key=${encodeURIComponent(key)}`, { method: 'POST', body: formData });
   if (!res.ok) throw new Error('HTTP ' + res.status);
   let data = null;
-  try { data = await res.json(); }
-  catch (e) { throw new Error('সার্ভার রেসপন্স পড়া যায়নি'); }
+  try { data = await res.json(); } catch (e) { throw new Error('সার্ভার রেসপন্স পড়া যায়নি'); }
   if (!data || !data.success || !data.data || !data.data.url) {
     const msg = (data && data.error && data.error.message) ? data.error.message : 'আপলোড ব্যর্থ';
     throw new Error(msg);
@@ -588,9 +589,62 @@ async function uploadThumbnailToImgBB(file, apiKey, apiUrl) {
 }
 
 /* ================================================================
+   BACKEND AD SESSION HELPERS
+   ================================================================ */
+async function startAdSessionRemote(ymid, userId, videoId, requiredAds) {
+  try {
+    const res = await fetch(BOT_SERVER_URL + '/ad-session/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ymid: ymid,
+        user_id: Number(userId),
+        video_id: String(videoId),
+        required_ads: Math.max(1, Number(requiredAds) || 1)
+      })
+    });
+    if (!res.ok) return { ok: false, status: res.status };
+    return await res.json();
+  } catch (e) {
+    console.warn('[ad-session] start failed', e);
+    return { ok: false, reason: 'network' };
+  }
+}
+
+async function notifyAdViewedRemote(ymid, adIndex) {
+  try {
+    const res = await fetch(BOT_SERVER_URL + '/ad-session/ad-viewed', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ymid: ymid, ad_index: Number(adIndex) || 0 })
+    });
+    if (!res.ok) return { ok: false, status: res.status };
+    return await res.json();
+  } catch (e) {
+    console.warn('[ad-session] ad-viewed failed', e);
+    return { ok: false, reason: 'network' };
+  }
+}
+
+async function verifyAdSessionRemote(ymid) {
+  try {
+    const res = await fetch(BOT_SERVER_URL + '/ad-session/verify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ymid: ymid })
+    });
+    if (!res.ok) return { ok: false, reason: 'http_' + res.status };
+    return await res.json();
+  } catch (e) {
+    console.warn('[ad-session] verify failed', e);
+    return { ok: false, reason: 'network' };
+  }
+}
+
+/* ================================================================
    TOKEN
    ================================================================ */
-async function createUnlockToken(userId, video) {
+async function createUnlockToken(userId, video, ymid) {
   const token = generateSecureToken();
   const refType = (video && video.refType) || 'message_id';
   const refValue = (video && video.refValue) || (video && video.messageId) || 0;
@@ -607,6 +661,7 @@ async function createUnlockToken(userId, video) {
         ref_value: refValue,
         message_id: refType === 'message_id' ? refValue : 0,
         file_id: refType === 'file_id' ? refValue : '',
+        ymid: ymid || '',
         used: false,
         created_at: firebase.firestore.FieldValue.serverTimestamp(),
         expires_at: firebase.firestore.Timestamp.fromDate(new Date(expiresMs))
@@ -626,6 +681,7 @@ async function createUnlockToken(userId, video) {
           video_id: videoId,
           ref_type: refType,
           ref_value: refValue,
+          ymid: ymid || '',
           expires_at_ms: expiresMs
         })
       });
@@ -638,7 +694,7 @@ async function createUnlockToken(userId, video) {
 }
 
 /* ================================================================
-   NAV
+   NAVIGATION
    ================================================================ */
 function switchTab(name) {
   if (guardBan()) return;
@@ -665,14 +721,10 @@ function renderHeader() {
     else { avatar.style.display = 'none'; }
   }
   const L = state.settings.buttonLabels;
-  const lblHome = document.getElementById('navLabelHome');
-  if (lblHome) lblHome.textContent = L.home;
-  const lblReward = document.getElementById('navLabelReward');
-  if (lblReward) lblReward.textContent = L.reward;
-  const lblChannel = document.getElementById('navLabelChannel');
-  if (lblChannel) lblChannel.textContent = L.channel;
-  const lblSettings = document.getElementById('navLabelSettings');
-  if (lblSettings) lblSettings.textContent = L.settings;
+  const el1 = document.getElementById('navLabelHome'); if (el1) el1.textContent = L.home;
+  const el2 = document.getElementById('navLabelReward'); if (el2) el2.textContent = L.reward;
+  const el3 = document.getElementById('navLabelChannel'); if (el3) el3.textContent = L.channel;
+  const el4 = document.getElementById('navLabelSettings'); if (el4) el4.textContent = L.settings;
 }
 
 /* ================================================================
@@ -893,9 +945,9 @@ function openRewardVideoModal(reward) {
             id: reward.id,
             refType: refType,
             refValue: refValue
-          });
+          }, '');
           let payload = '';
-          if (result.stored) { payload = result.token; }
+          if (result.stored) payload = result.token;
           else if (refType === 'message_id' && Number(refValue) > 0) {
             const shortVid = String(reward.id || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 10);
             const compact = `vid_${refValue}_${shortVid}_${result.token.slice(0, 16)}`;
@@ -1043,14 +1095,6 @@ function openShareModal() {
   });
 }
 
-function openTelegramLink(url) {
-  if (!url) return toast('লিংক সেট করা নেই', 'error');
-  if (tg && typeof tg.openTelegramLink === 'function') {
-    try { tg.openTelegramLink(url); return; } catch (e) {}
-  }
-  window.open(url, '_blank');
-}
-
 /* ================================================================
    OVERLAY / MODAL
    ================================================================ */
@@ -1105,7 +1149,7 @@ function popModal(el) {
 }
 
 /* ================================================================
-   VIDEO MODAL / AD FLOW (STRICT ANTI-CHEAT)
+   VIDEO MODAL — AD FLOW (strict all-ads + backend session)
    ================================================================ */
 let adFlowToken = 0;
 
@@ -1174,13 +1218,24 @@ async function runAdFlow(v, adArea, btnStart, btnCoin, modalRoot) {
   const adCount = getVideoAdCount(v);
   const interDelay = getInterAdDelaySeconds();
 
+  const ymid = generateYmid();
   activeAdSession = {
     videoId: v.id,
+    ymid: ymid,
     startedAt: Date.now(),
     adsCompleted: 0,
     adsRequired: adCount,
-    completed: false
+    completed: false,
+    backendVerified: false
   };
+
+  const startResp = await startAdSessionRemote(ymid, currentUser.id, v.id, adCount);
+  if (!startResp || !startResp.ok) {
+    logSuspicious('ad_session_start_failed', v.id);
+    toast('অ্যাড সেশন শুরু করা যায়নি — আবার চেষ্টা করুন', 'error');
+    activeAdSession = null;
+    return;
+  }
 
   btnStart.disabled = true;
   btnCoin.disabled = true;
@@ -1257,6 +1312,12 @@ async function runAdFlow(v, adArea, btnStart, btnCoin, modalRoot) {
       return;
     }
 
+    // Notify backend for this completed ad
+    const adResp = await notifyAdViewedRemote(ymid, i);
+    if (!adResp || !adResp.ok) {
+      console.warn('[ad-session] ad-viewed rejected', adResp);
+    }
+
     trackUserEvent('ad', { videoId: v.id });
     if (activeAdSession) activeAdSession.adsCompleted++;
     renderDots(-1, i);
@@ -1270,7 +1331,20 @@ async function runAdFlow(v, adArea, btnStart, btnCoin, modalRoot) {
 
   if (token !== adFlowToken) return;
 
-  if (activeAdSession) activeAdSession.completed = true;
+  // Verify with backend before showing delivery button
+  status.textContent = 'যাচাই করা হচ্ছে…';
+  const verifyResp = await verifyAdSessionRemote(ymid);
+  if (!verifyResp || !verifyResp.ok || !verifyResp.verified) {
+    logSuspicious('ad_session_verify_failed', v.id);
+    toast('অ্যাড যাচাই ব্যর্থ — আবার চেষ্টা করুন', 'error');
+    if (activeAdSession) activeAdSession = null;
+    return;
+  }
+
+  if (activeAdSession) {
+    activeAdSession.completed = true;
+    activeAdSession.backendVerified = true;
+  }
   trackUserEvent('unlock', { videoId: v.id, videoTitle: v.title });
 
   adArea.innerHTML = `
@@ -1283,10 +1357,13 @@ async function runAdFlow(v, adArea, btnStart, btnCoin, modalRoot) {
   btnDeliver.addEventListener('click', async () => {
     if (guardBan()) return;
     popModal(modalRoot);
-    await deliverVideoToBot2(v, { viaAds: true });
+    await deliverVideoToBot2(v, { viaAds: true, ymid: ymid });
   });
 }
 
+/* ================================================================
+   DELIVER VIDEO
+   ================================================================ */
 async function deliverVideoToBot2(video, options) {
   if (guardBan()) return;
   options = options || {};
@@ -1296,6 +1373,7 @@ async function deliverVideoToBot2(video, options) {
     if (!activeAdSession
         || activeAdSession.videoId !== video.id
         || !activeAdSession.completed
+        || !activeAdSession.backendVerified
         || activeAdSession.adsCompleted < activeAdSession.adsRequired) {
       logSuspicious('bypass_ad_unlock', video.id);
       toast('সব অ্যাড সম্পূর্ণ করুন', 'error');
@@ -1315,18 +1393,19 @@ async function deliverVideoToBot2(video, options) {
     return toast('ভিডিও রেফারেন্স সেট করা নেই — এডমিন ঠিক করুন', 'error');
   }
 
+  const ymid = options.ymid || (options.viaCoins ? '' : (activeAdSession ? activeAdSession.ymid : ''));
+
   const result = await createUnlockToken(currentUser.id, {
     id: fresh.id,
     refType: refType,
     refValue: refValue,
     messageId: fresh.messageId
-  });
+  }, ymid);
 
   let startPayload = '';
 
-  if (result.stored) {
-    startPayload = result.token;
-  } else if (refType === 'message_id' && Number(refValue) > 0) {
+  if (result.stored) startPayload = result.token;
+  else if (refType === 'message_id' && Number(refValue) > 0) {
     const shortVid = String(fresh.id || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 10);
     const compact = `vid_${refValue}_${shortVid}_${result.token.slice(0, 16)}`;
     if (compact.length <= 64) startPayload = compact;
@@ -1426,8 +1505,8 @@ function openAdminHub() {
     { key: 'ads', ico: '⚙️', label: 'কয়েন ও ৩০-মিনিট টাইমার' },
     { key: 'channel', ico: '📢', label: 'চ্যানেল ও রিওয়ার্ড' },
     { key: 'userdetail', ico: '👤', label: 'ইউজার ডিটেইল' },
-    { key: 'thumbpost', ico: '📸', label: 'থাম্বনেইল পোস্ট (Bot 1)' },
-    { key: 'botpost', ico: '📢', label: 'বট পোস্ট (Bot 1)' },
+    { key: 'thumbpost', ico: '📸', label: 'থাম্বনেইল পোস্ট (বট ১)' },
+    { key: 'botpost', ico: '📢', label: 'বট পোস্ট (বট ১)' },
     { key: 'system', ico: '🛠️', label: 'সিস্টেম কন্ট্রোল' },
     { key: 'labels', ico: '🔤', label: 'বাটন নাম পরিবর্তন' },
     { key: 'ban', ico: '🛡️', label: 'অ্যান্টি-চিট / ব্যান' }
@@ -1498,20 +1577,8 @@ function adminAdControl() {
   pushOverlay(`${overlayHeaderHTML('অ্যাড কন্ট্রোল')}
     <div class="admin-card">
       <h4 class="admin-section-title">গ্লোবাল অ্যাড সেটিংস</h4>
-      <div class="admin-field">
-        <label>প্রতি ভিডিও ডিফল্ট অ্যাড সংখ্যা</label>
-        <input type="number" id="acDefault" min="1" value="${Number(s.defaultAdCount) || DEFAULT_AD_COUNT}">
-      </div>
-      <div class="admin-field">
-        <label>অ্যাডের মধ্যে বিরতি (সেকেন্ড)</label>
-        <input type="number" id="acDelay" min="1" value="${Number(s.interAdDelaySeconds) || DEFAULT_INTER_AD_DELAY_SECONDS}">
-      </div>
-      <div class="admin-field">
-        <label>অ্যাড মোড</label>
-        <select id="acMode">
-          <option value="sequential" ${s.adMode === 'sequential' ? 'selected' : ''}>সিকোয়েনশিয়াল (একে একে)</option>
-        </select>
-      </div>
+      <div class="admin-field"><label>প্রতি ভিডিও ডিফল্ট অ্যাড সংখ্যা</label><input type="number" id="acDefault" min="1" value="${Number(s.defaultAdCount) || DEFAULT_AD_COUNT}"></div>
+      <div class="admin-field"><label>অ্যাডের মধ্যে বিরতি (সেকেন্ড)</label><input type="number" id="acDelay" min="1" value="${Number(s.interAdDelaySeconds) || DEFAULT_INTER_AD_DELAY_SECONDS}"></div>
       <button class="btn-primary" type="button" id="btnSaveAdControl">সেভ করুন</button>
       <div class="admin-status-msg" id="acStatus"></div>
     </div>
@@ -1524,16 +1591,14 @@ function adminAdControl() {
       root.querySelector('#btnSaveAdControl').addEventListener('click', () => {
         const def = parseInt(root.querySelector('#acDefault').value, 10);
         const delay = parseInt(root.querySelector('#acDelay').value, 10);
-        const mode = root.querySelector('#acMode').value;
         status.className = 'admin-status-msg';
         if (!Number.isFinite(def) || def < 1) { status.textContent = 'অ্যাড সংখ্যা ১ বা তার বেশি দিন'; status.classList.add('err'); return; }
         if (!Number.isFinite(delay) || delay < 1) { status.textContent = 'বিরতি ১ বা তার বেশি দিন'; status.classList.add('err'); return; }
         state.settings.defaultAdCount = def;
         state.settings.interAdDelaySeconds = delay;
-        state.settings.adMode = mode;
         saveState();
         status.textContent = 'সেভ হয়েছে'; status.classList.add('ok');
-        toast('অ্যাড কন্ট্রোল সেভ হয়েছে', 'success');
+        toast('সেভ হয়েছে', 'success');
         if (currentTab === 'home') renderHome();
       });
     }
@@ -1541,74 +1606,7 @@ function adminAdControl() {
 }
 
 /* ================================================================
-   BOT 1 POST HELPER
-   ================================================================ */
-async function postVideoToBot1(video, options) {
-  options = options || {};
-  if (!video) throw new Error('Video not provided');
-
-  const photoUrl = (options.photoUrl || video.thumbnail || '').trim();
-  if (!photoUrl) throw new Error('এই ভিডিওতে থাম্বনেইল নেই — আগে থাম্বনেইল সেট করুন');
-
-  const caption = (options.caption !== undefined && options.caption !== null)
-    ? String(options.caption)
-    : '🎬 ' + String(video.title || '');
-
-  const buttons = [];
-  buttons.push({
-    text: '🎬 ভিডিও দেখুন',
-    url: `${MINI_APP_DIRECT_LINK}?startapp=vid_${video.id}`
-  });
-  buttons.push({
-    text: '🚀 অ্যাপ খুলুন',
-    url: `${MINI_APP_DIRECT_LINK}?startapp=home`
-  });
-
-  if (Array.isArray(options.customButtons)) {
-    options.customButtons.forEach(cb => {
-      const t = String((cb && cb.text) || '').trim();
-      const u = String((cb && cb.url) || '').trim();
-      if (t && u && /^https?:\/\//i.test(u)) {
-        buttons.push({ text: t, url: u });
-      }
-    });
-  }
-
-  let chatId = null;
-  if (options.chatId !== undefined && options.chatId !== null && String(options.chatId).trim() !== '') {
-    const cid = String(options.chatId).trim();
-    chatId = Number.isFinite(Number(cid)) ? Number(cid) : cid;
-  } else if (state.settings.botPostChatId && String(state.settings.botPostChatId).trim() !== '') {
-    const cid = String(state.settings.botPostChatId).trim();
-    chatId = Number.isFinite(Number(cid)) ? Number(cid) : cid;
-  } else {
-    chatId = ADMIN_NUMERIC_ID;
-  }
-
-  const res = await fetch(BOT_SERVER_URL + '/send-post', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      photo_url: photoUrl,
-      caption,
-      chat_id: chatId,
-      buttons
-    })
-  });
-
-  let payload = null;
-  try { payload = await res.json(); } catch (e) { payload = null; }
-
-  if (!res.ok || !payload || !payload.ok) {
-    const errMsg = (payload && payload.error) ? payload.error : ('HTTP ' + res.status);
-    throw new Error(errMsg);
-  }
-
-  return payload;
-}
-
-/* ================================================================
-   ADMIN — UPLOAD (with auto-post)
+   ADMIN — UPLOAD
    ================================================================ */
 function adminUpload() {
   const catOpts = state.categories.filter(c => c !== 'সব').map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
@@ -1616,11 +1614,7 @@ function adminUpload() {
 
   pushOverlay(`${overlayHeaderHTML('ভিডিও আপলোড করুন')}
     <div class="admin-card">
-      <div class="admin-field">
-        <label>শিরোনাম</label>
-        <input type="text" id="upTitle" placeholder="ভিডিওর শিরোনাম">
-      </div>
-
+      <div class="admin-field"><label>শিরোনাম</label><input type="text" id="upTitle" placeholder="ভিডিওর শিরোনাম"></div>
       <div class="admin-field">
         <label>থাম্বনেইল</label>
         <div class="imgbb-block">
@@ -1630,7 +1624,6 @@ function adminUpload() {
           </div>
           <div class="imgbb-status" id="upUploadStatus"></div>
           <div class="imgbb-preview" id="upThumbPreview"></div>
-
           <details class="imgbb-config-details">
             <summary>ImgBB কনফিগ / সরাসরি URL</summary>
             <label class="config-label">ImgBB API Key</label>
@@ -1640,36 +1633,16 @@ function adminUpload() {
           </details>
         </div>
       </div>
-
       <div class="admin-field">
         <label>প্রাইভেট চ্যানেল মেসেজ লিংক / ID / file_id</label>
-        <input type="text" id="upMsg" placeholder="BAAC... অথবা https://t.me/c/.../123 অথবা 123 অথবা -1005626980298:123">
+        <input type="text" id="upMsg" placeholder="BAAC... অথবা https://t.me/c/.../123 অথবা 123">
         <p class="modal-sub" style="margin:6px 0 0;font-size:11px;line-height:1.4;">সমর্থিত: BAAC... ফাইল আইডি · t.me লিংক · শুধু message ID · channel_id:message_id</p>
       </div>
-
-      <div class="admin-field">
-        <label>ক্যাটাগরি</label>
-        <select id="upCat">${catOpts}</select>
-      </div>
-
-      <div class="admin-field">
-        <label>ম্যানুয়াল ভিউ</label>
-        <input type="number" id="upViews" min="0" value="0">
-      </div>
-
-      <div class="admin-field">
-        <label>প্রতি ভিডিওর অ্যাড সংখ্যা (খালি = গ্লোবাল ডিফল্ট)</label>
-        <input type="number" id="upAdCount" min="0" placeholder="খালি রাখলে ডিফল্ট ব্যবহার হবে">
-      </div>
-
-      <div class="admin-field">
-        <label><input type="checkbox" id="upFeatured" style="width:auto;margin-right:6px;"> ফিচার্ড হিসেবে চিহ্নিত করুন</label>
-      </div>
-
-      <div class="admin-field">
-        <label><input type="checkbox" id="upAutoPost" ${state.settings.autoPostToBot1 ? 'checked' : ''} style="width:auto;margin-right:6px;"> আপলোডের পর অটো Bot 1 পোস্ট</label>
-      </div>
-
+      <div class="admin-field"><label>ক্যাটাগরি</label><select id="upCat">${catOpts}</select></div>
+      <div class="admin-field"><label>ম্যানুয়াল ভিউ</label><input type="number" id="upViews" min="0" value="0"></div>
+      <div class="admin-field"><label>প্রতি ভিডিওর অ্যাড সংখ্যা (খালি = গ্লোবাল ডিফল্ট)</label><input type="number" id="upAdCount" min="0" placeholder="খালি রাখলে ডিফল্ট"></div>
+      <div class="admin-field"><label><input type="checkbox" id="upFeatured" style="width:auto;margin-right:6px;"> ফিচার্ড হিসেবে চিহ্নিত করুন</label></div>
+      <div class="admin-field"><label><input type="checkbox" id="upAutoPost" ${state.settings.autoPostToBot1 ? 'checked' : ''} style="width:auto;margin-right:6px;"> চ্যানেলে অটো পোস্ট (Bot 1)</label></div>
       <button class="btn-primary" type="button" id="btnUpload">ভিডিও আপলোড করুন</button>
       <div class="admin-status-msg" id="upStatus"></div>
     </div>`, {
@@ -1682,7 +1655,6 @@ function adminUpload() {
       const thumbInput = root.querySelector('#upThumb');
 
       btnPick.addEventListener('click', () => fileInput.click());
-
       fileInput.addEventListener('change', async () => {
         const file = fileInput.files && fileInput.files[0];
         if (!file) return;
@@ -1695,23 +1667,15 @@ function adminUpload() {
           previewEl.innerHTML = `<img src="${esc(url)}" alt="Thumbnail">`;
           uploadStatus.textContent = '✅ সফলভাবে আপলোড হয়েছে';
           uploadStatus.className = 'imgbb-status success';
-          if (apiKeyInput.value && apiKeyInput.value.trim() !== state.settings.imgbbApiKey) {
-            state.settings.imgbbApiKey = apiKeyInput.value.trim();
-            saveState();
-          }
         } catch (err) {
           uploadStatus.textContent = '❌ ' + (err && err.message ? err.message : 'আপলোড ব্যর্থ');
           uploadStatus.className = 'imgbb-status error';
         }
       });
-
       thumbInput.addEventListener('input', () => {
         const url = thumbInput.value.trim();
-        if (url && /^https?:\/\//i.test(url)) {
-          previewEl.innerHTML = `<img src="${esc(url)}" alt="Thumbnail">`;
-        } else {
-          previewEl.innerHTML = '';
-        }
+        if (url && /^https?:\/\//i.test(url)) previewEl.innerHTML = `<img src="${esc(url)}" alt="Thumbnail">`;
+        else previewEl.innerHTML = '';
       });
 
       root.querySelector('#btnUpload').addEventListener('click', async () => {
@@ -1729,44 +1693,36 @@ function adminUpload() {
         const autoPost = !!root.querySelector('#upAutoPost').checked;
 
         if (!title) { status.textContent = 'শিরোনাম প্রয়োজন'; status.classList.add('err'); return; }
-        if (!msgRaw) { status.textContent = 'মেসেজ লিংক / ID / file_id প্রয়োজন'; status.classList.add('err'); return; }
+        if (!msgRaw) { status.textContent = 'মেসেজ লিংক প্রয়োজন'; status.classList.add('err'); return; }
 
         const parsed = parseVideoRef(msgRaw);
         if (parsed.type === 'none' || parsed.type === 'invalid') {
-          status.textContent = 'অবৈধ ভিডিও রেফারেন্স — BAAC file_id, t.me লিংক, message ID, বা channel:msg দিন';
+          status.textContent = 'অবৈধ ভিডিও রেফারেন্স';
           status.classList.add('err');
           return;
         }
 
         const newV = {
-          id: uid('v'),
-          title,
-          thumbnail: thumb,
-          refType: parsed.type,
-          refValue: parsed.value,
+          id: uid('v'), title, thumbnail: thumb,
+          refType: parsed.type, refValue: parsed.value,
           messageLink: msgRaw,
           messageId: parsed.type === 'message_id' ? parsed.value : null,
           fileId: parsed.type === 'file_id' ? parsed.value : null,
-          category: cat,
-          views,
-          adCount,
-          featured,
-          posted: false
+          category: cat, views, adCount, featured, posted: false
         };
         state.videos.unshift(newV);
         saveState();
         status.textContent = 'সফলভাবে আপলোড হয়েছে!'; status.classList.add('ok');
 
         if (autoPost) {
-          status.textContent = 'ভিডিও যোগ হয়েছে — Bot 1 পোস্ট পাঠানো হচ্ছে…';
+          status.textContent = 'ভিডিও যোগ হয়েছে — চ্যানেলে পোস্ট পাঠানো হচ্ছে…';
           try {
             await postVideoToBot1(newV, {});
             newV.posted = true;
             saveState();
-            status.textContent = '✅ ভিডিও আপলোড ও Bot 1 পোস্ট সম্পন্ন!';
+            status.textContent = '✅ ভিডিও আপলোড ও চ্যানেল পোস্ট সম্পন্ন!';
           } catch (err) {
-            console.warn('auto post failed', err);
-            status.textContent = '⚠️ ভিডিও যোগ হয়েছে কিন্তু Bot 1 পোস্ট ব্যর্থ: ' + (err && err.message ? err.message : '');
+            status.textContent = '⚠️ ভিডিও যোগ হয়েছে কিন্তু চ্যানেল পোস্ট ব্যর্থ: ' + (err && err.message ? err.message : '');
             status.classList.remove('ok');
             status.classList.add('err');
           }
@@ -1785,6 +1741,59 @@ function adminUpload() {
       });
     }
   });
+}
+
+/* ================================================================
+   BOT 1 POST HELPER
+   ================================================================ */
+async function postVideoToBot1(video, options) {
+  options = options || {};
+  if (!video) throw new Error('Video not provided');
+  const photoUrl = (options.photoUrl || video.thumbnail || '').trim();
+  if (!photoUrl) throw new Error('এই ভিডিওতে থাম্বনেইল নেই — আগে থাম্বনেইল সেট করুন');
+
+  const caption = (options.caption !== undefined && options.caption !== null)
+    ? String(options.caption)
+    : '🎬 ' + String(video.title || '');
+
+  const buttons = [];
+  buttons.push({ text: '🎬 ভিডিও দেখুন', url: `${MINI_APP_DIRECT_LINK}?startapp=vid_${video.id}` });
+  buttons.push({ text: '🚀 অ্যাপ খুলুন', url: `${MINI_APP_DIRECT_LINK}?startapp=home` });
+
+  if (Array.isArray(options.customButtons)) {
+    options.customButtons.forEach(cb => {
+      const t = String((cb && cb.text) || '').trim();
+      const u = String((cb && cb.url) || '').trim();
+      if (t && u && /^https?:\/\//i.test(u)) buttons.push({ text: t, url: u });
+    });
+  }
+
+  let chatId = null;
+  if (options.chatId !== undefined && options.chatId !== null && String(options.chatId).trim() !== '') {
+    const cid = String(options.chatId).trim();
+    chatId = Number.isFinite(Number(cid)) ? Number(cid) : cid;
+  } else if (state.settings.postChannelId) {
+    chatId = Number(state.settings.postChannelId);
+  }
+
+  const res = await fetch(BOT_SERVER_URL + '/send-post', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      photo_url: photoUrl,
+      caption,
+      chat_id: chatId,
+      buttons,
+      post_channel_id: Number(state.settings.postChannelId || DEFAULT_POST_CHANNEL_ID)
+    })
+  });
+  let payload = null;
+  try { payload = await res.json(); } catch (e) { payload = null; }
+  if (!res.ok || !payload || !payload.ok) {
+    const errMsg = (payload && payload.error) ? payload.error : ('HTTP ' + res.status);
+    throw new Error(errMsg);
+  }
+  return payload;
 }
 
 /* ================================================================
@@ -1811,10 +1820,7 @@ function adminBulkAds() {
   pushOverlay(`${overlayHeaderHTML('সব ভিডিওর অ্যাড কন্ট্রোল')}
     <div class="admin-card">
       <h4 class="admin-section-title">সব ভিডিওতে একই অ্যাড সংখ্যা প্রয়োগ</h4>
-      <div class="admin-field">
-        <label>নতুন অ্যাড সংখ্যা</label>
-        <input type="number" id="bulkAllValue" min="1" value="${Number(state.settings.defaultAdCount) || DEFAULT_AD_COUNT}">
-      </div>
+      <div class="admin-field"><label>নতুন অ্যাড সংখ্যা</label><input type="number" id="bulkAllValue" min="1" value="${Number(state.settings.defaultAdCount) || DEFAULT_AD_COUNT}"></div>
       <button class="btn-primary" type="button" id="btnApplyAll">সব ভিডিওতে প্রয়োগ করুন</button>
       <button class="btn-ghost mt-2" type="button" id="btnClearAll">সব ভিডিও থেকে কাস্টম সরান</button>
       <div class="admin-status-msg" id="bulkStatus"></div>
@@ -1835,7 +1841,6 @@ function adminBulkAds() {
         saveState();
         list.innerHTML = renderList();
         status.textContent = 'সব ভিডিওতে প্রয়োগ হয়েছে'; status.classList.add('ok');
-        toast('প্রয়োগ হয়েছে', 'success');
         if (currentTab === 'home') renderHome();
       });
       root.querySelector('#btnClearAll').addEventListener('click', () => {
@@ -1844,7 +1849,6 @@ function adminBulkAds() {
         list.innerHTML = renderList();
         status.className = 'admin-status-msg ok';
         status.textContent = 'কাস্টম সরানো হয়েছে';
-        toast('কাস্টম সরানো হয়েছে', 'success');
         if (currentTab === 'home') renderHome();
       });
       root.querySelector('#btnSaveBulk').addEventListener('click', () => {
@@ -1861,7 +1865,6 @@ function adminBulkAds() {
         saveState();
         list.innerHTML = renderList();
         status.textContent = 'সেভ হয়েছে'; status.classList.add('ok');
-        toast('বাল্ক সেভ হয়েছে', 'success');
         if (currentTab === 'home') renderHome();
       });
     }
@@ -1901,7 +1904,6 @@ function adminManage() {
             saveState();
             listEl.innerHTML = render();
             if (currentTab === 'home') renderHome();
-            toast(v.featured ? 'ফিচার্ড হয়েছে' : 'আনপিন হয়েছে', 'success');
           }
           return;
         }
@@ -1911,23 +1913,20 @@ function adminManage() {
           state.videos = state.videos.filter(v => v.id !== delBtn.dataset.del);
           saveState();
           listEl.innerHTML = render();
-          toast('ভিডিও ডিলিট হয়েছে', 'success');
           if (currentTab === 'home') renderHome();
         }
       });
       listEl.addEventListener('change', (e) => {
         const el = e.target;
         if (el.matches('[data-edit-views]')) {
-          const id = el.dataset.editViews;
-          const v = state.videos.find(x => x.id === id);
+          const v = state.videos.find(x => x.id === el.dataset.editViews);
           if (v) {
             const n = parseInt(el.value, 10);
-            if (Number.isFinite(n) && n >= 0) { v.views = n; saveState(); toast('ভিউ আপডেট হয়েছে', 'success'); if (currentTab === 'home') renderHome(); }
+            if (Number.isFinite(n) && n >= 0) { v.views = n; saveState(); if (currentTab === 'home') renderHome(); }
           }
         }
         if (el.matches('[data-edit-adcount]')) {
-          const id = el.dataset.editAdcount;
-          const v = state.videos.find(x => x.id === id);
+          const v = state.videos.find(x => x.id === el.dataset.editAdcount);
           if (v) {
             const raw = el.value.trim();
             if (!raw) { v.adCount = null; saveState(); }
@@ -1935,7 +1934,6 @@ function adminManage() {
               const n = parseInt(raw, 10);
               if (Number.isFinite(n) && n > 0) { v.adCount = n; saveState(); }
             }
-            toast('অ্যাড সংখ্যা আপডেট হয়েছে', 'success');
             if (currentTab === 'home') renderHome();
           }
         }
@@ -1956,7 +1954,6 @@ function adminCategories() {
         ${locked ? '<span class="row-sub">default</span>' : `<button class="admin-mini-btn" type="button" data-rename="${esc(c)}">রিনেম</button><button class="admin-mini-btn danger" type="button" data-remove="${esc(c)}">ডিলিট</button>`}
       </div></div>`;
   }).join('');
-
   pushOverlay(`${overlayHeaderHTML('ক্যাটাগরি কন্ট্রোল')}
     <div class="admin-card">
       <div class="admin-field"><label>নতুন ক্যাটাগরি</label><input type="text" id="catNew" placeholder="যেমন: টেকনোলজি"></div>
@@ -1989,23 +1986,20 @@ function adminCategories() {
           const old = rn.dataset.rename;
           const nv = prompt('নতুন নাম', old);
           if (!nv || nv.trim() === old) return;
-          const newName = nv.trim();
-          state.categories = state.categories.map(c => c === old ? newName : c);
-          state.videos.forEach(v => { if (v.category === old) v.category = newName; });
+          state.categories = state.categories.map(c => c === old ? nv.trim() : c);
+          state.videos.forEach(v => { if (v.category === old) v.category = nv.trim(); });
           saveState();
           list.innerHTML = renderList();
           if (currentTab === 'home') renderHome();
-          toast('রিনেম হয়েছে', 'success');
         }
         if (rm) {
           const c = rm.dataset.remove;
-          if (!confirm(`"${c}" ডিলিট করবেন?`)) return;
+          if (!confirm(`"${c}" ডিলিট?`)) return;
           state.categories = state.categories.filter(x => x !== c);
           state.videos = state.videos.map(v => v.category === c ? { ...v, category: state.categories[1] || 'অন্যান্য' } : v);
           saveState();
           list.innerHTML = renderList();
           if (currentTab === 'home') renderHome();
-          toast('ডিলিট হয়েছে', 'success');
         }
       });
     }
@@ -2036,8 +2030,7 @@ function adminFake() {
     onMount: (root) => {
       const status = root.querySelector('#fkStatus');
       root.querySelector('#btnSaveFk').addEventListener('click', () => {
-        const val = root.querySelector('#fkUsers').value.trim() || DEFAULT_FAKE_USERS;
-        state.settings.fakeUsers = val;
+        state.settings.fakeUsers = root.querySelector('#fkUsers').value.trim() || DEFAULT_FAKE_USERS;
         saveState();
         status.textContent = 'সেভ হয়েছে';
         status.className = 'admin-status-msg ok';
@@ -2049,21 +2042,19 @@ function adminFake() {
         if (add) {
           const v = state.videos.find(x => x.id === add.dataset.addViews);
           if (!v) return;
-          const delta = parseInt(prompt('কত ভিউ যোগ করবেন?', '100'), 10);
+          const delta = parseInt(prompt('কত ভিউ?', '100'), 10);
           if (!Number.isFinite(delta) || delta === 0) return;
           v.views = Math.max(0, (Number(v.views) || 0) + delta);
           saveState();
-          toast('ভিউ আপডেট হয়েছে', 'success');
           popOverlay(); adminFake();
         }
         if (set) {
           const v = state.videos.find(x => x.id === set.dataset.setViews);
           if (!v) return;
-          const target = parseInt(prompt('নতুন ভিউ সংখ্যা', String(v.views)), 10);
+          const target = parseInt(prompt('নতুন ভিউ', String(v.views)), 10);
           if (!Number.isFinite(target) || target < 0) return;
           v.views = target;
           saveState();
-          toast('ভিউ সেট হয়েছে', 'success');
           popOverlay(); adminFake();
         }
       });
@@ -2072,11 +2063,11 @@ function adminFake() {
 }
 
 /* ================================================================
-   ADMIN — COINS
+   ADMIN — COINS & TIMER
    ================================================================ */
 function adminCoinsSettings() {
   const s = state.settings;
-  pushOverlay(`${overlayHeaderHTML('কয়েন ও টাইমার সেটিংস')}
+  pushOverlay(`${overlayHeaderHTML('কয়েন ও ৩০-মিনিট টাইমার সেটিংস')}
     <div class="admin-card">
       <div class="admin-field"><label>কয়েন প্রতি অ্যাড</label><input type="number" id="setCoins" min="1" value="${s.coinsPerAd}"></div>
       <div class="admin-field"><label>আনলক করতে কয়েন লাগবে</label><input type="number" id="setUnlock" min="1" value="${s.unlockCoins}"></div>
@@ -2102,7 +2093,6 @@ function adminCoinsSettings() {
         status.textContent = 'সেভ হয়েছে';
         status.className = 'admin-status-msg ok';
         if (currentTab === 'reward') renderReward();
-        toast('সেটিংস সেভ হয়েছে', 'success');
       });
     }
   });
@@ -2123,6 +2113,21 @@ function adminChannelReward() {
 
   pushOverlay(`${overlayHeaderHTML('চ্যানেল ও রিওয়ার্ড সেটিংস')}
     <div class="admin-card">
+      <h4 class="admin-section-title">পাবলিক পোস্ট চ্যানেল (Bot 1 পোস্টের জন্য)</h4>
+      <div class="admin-field">
+        <label>Post Channel Numeric ID</label>
+        <input type="text" id="chPostId" value="${esc(String(s.postChannelId || DEFAULT_POST_CHANNEL_ID))}" placeholder="-1005813043177">
+      </div>
+      <div class="admin-field">
+        <label>Post Channel Link</label>
+        <input type="url" id="chPostLink" value="${esc(s.postChannelLink || DEFAULT_POST_CHANNEL_LINK)}" placeholder="https://t.me/videoboxx24">
+      </div>
+      <p class="modal-sub" style="margin:0 0 10px;font-size:11px;">
+        💡 চ্যানেল ব্যান হলে: নতুন চ্যানেল খুলুন → @Daily_Viral_ClipsBot কে অ্যাডমিন করুন → নতুন ID ও লিংক এখানে সেভ করুন।
+      </p>
+    </div>
+    <div class="admin-card mt-3">
+      <h4 class="admin-section-title">মূল চ্যানেল (ইউজারদের জন্য)</h4>
       <div class="admin-field"><label>চ্যানেল টাইটেল</label><input type="text" id="chTitle" value="${esc(s.channelTitle)}"></div>
       <div class="admin-field"><label>চ্যানেল লিংক</label><input type="url" id="chLink" value="${esc(s.channelLink)}"></div>
       <div class="admin-field"><label>চ্যানেল বর্ণনা</label><input type="text" id="chDesc" value="${esc(s.channelDesc)}"></div>
@@ -2136,10 +2141,7 @@ function adminChannelReward() {
       <div class="admin-field"><label>টাইপ</label><select id="rwType"><option value="channel">চ্যানেল / লিংক</option><option value="video">ভিডিও</option></select></div>
       <div class="admin-field"><label>কয়েন কস্ট</label><input type="number" id="rwCost" min="1" value="300"></div>
       <div class="admin-field"><label>চ্যানেল লিংক</label><input type="url" id="rwLink" placeholder="https://t.me/..."></div>
-      <div class="admin-field">
-        <label>ভিডিও রেফারেন্স</label>
-        <input type="text" id="rwVideoRef" placeholder="BAAC... অথবা https://t.me/.../123 অথবা 123">
-      </div>
+      <div class="admin-field"><label>ভিডিও রেফারেন্স</label><input type="text" id="rwVideoRef" placeholder="BAAC... অথবা https://t.me/.../123 অথবা 123"></div>
       <button class="btn-primary" type="button" id="btnAddReward">রিওয়ার্ড যোগ করুন</button>
       <div class="admin-status-msg" id="rwStatus"></div>
     </div>
@@ -2151,6 +2153,10 @@ function adminChannelReward() {
       const chStatus = root.querySelector('#chStatus');
       const rwStatus = root.querySelector('#rwStatus');
       root.querySelector('#btnSaveCh').addEventListener('click', () => {
+        const postIdRaw = root.querySelector('#chPostId').value.trim();
+        const postLinkRaw = root.querySelector('#chPostLink').value.trim();
+        if (postIdRaw) state.settings.postChannelId = Number(postIdRaw) || DEFAULT_POST_CHANNEL_ID;
+        if (postLinkRaw) state.settings.postChannelLink = postLinkRaw;
         s.channelTitle = root.querySelector('#chTitle').value.trim() || s.channelTitle;
         s.channelLink = root.querySelector('#chLink').value.trim() || s.channelLink;
         s.channelDesc = root.querySelector('#chDesc').value.trim() || s.channelDesc;
@@ -2197,12 +2203,11 @@ function adminChannelReward() {
       root.querySelector('#rewardList').addEventListener('click', (e) => {
         const del = e.target.closest('[data-del-reward]');
         if (!del) return;
-        if (!confirm('রিওয়ার্ডটি ডিলিট করবেন?')) return;
+        if (!confirm('রিওয়ার্ডটি ডিলিট?')) return;
         state.rewards = state.rewards.filter(r => r.id !== del.dataset.delReward);
         saveState();
         root.querySelector('#rewardList').innerHTML = rewardsListHTML();
         if (currentTab === 'reward') renderReward();
-        toast('রিওয়ার্ড ডিলিট হয়েছে', 'success');
       });
     }
   });
@@ -2217,9 +2222,7 @@ function adminUserDetail() {
     .sort((a, b) => (b.lastSeen || 0) - (a.lastSeen || 0));
 
   const renderList = (users) => {
-    if (users.length === 0) {
-      return `<div class="empty-state"><div class="empty-ico">👤</div><div>কোন ইউজার নেই</div></div>`;
-    }
+    if (users.length === 0) return `<div class="empty-state"><div class="empty-ico">👤</div><div>কোন ইউজার নেই</div></div>`;
     return users.map(u => {
       const name = [u.first_name, u.last_name].filter(Boolean).join(' ') || ('User #' + u.id);
       const uname = u.username ? '@' + u.username : '—';
@@ -2242,13 +2245,8 @@ function adminUserDetail() {
 
   pushOverlay(`${overlayHeaderHTML('ইউজার ডিটেইল')}
     <div class="admin-card">
-      <div class="admin-field" style="margin-bottom:8px">
-        <label>সার্চ (নাম, ইউজারনেম বা ID)</label>
-        <input type="text" id="udSearch" placeholder="খুঁজুন...">
-      </div>
-      <div class="admin-field" style="margin-bottom:8px">
-        <label><input type="checkbox" id="udOnlySuspicious" style="width:auto;margin-right:6px;"> ⚠️ শুধু সন্দেহজনক ইউজার দেখান</label>
-      </div>
+      <div class="admin-field"><label>সার্চ (নাম, ইউজারনেম বা ID)</label><input type="text" id="udSearch" placeholder="খুঁজুন..."></div>
+      <div class="admin-field"><label><input type="checkbox" id="udOnlySuspicious" style="width:auto;margin-right:6px;"> ⚠️ শুধু সন্দেহজনক ইউজার</label></div>
       <h4 class="admin-section-title">মোট ইউজার: <b>${allUsers.length}</b></h4>
       <div id="udList">${renderList(allUsers)}</div>
     </div>`, {
@@ -2261,12 +2259,10 @@ function adminUserDetail() {
         const onlySusp = !!filterEl.checked;
         let filtered = allUsers;
         if (onlySusp) filtered = filtered.filter(u => (Number(u.suspiciousAttempts) || 0) > 0);
-        if (q) {
-          filtered = filtered.filter(u => {
-            const txt = (u.first_name + ' ' + u.last_name + ' ' + (u.username || '') + ' ' + u.id).toLowerCase();
-            return txt.includes(q);
-          });
-        }
+        if (q) filtered = filtered.filter(u => {
+          const txt = (u.first_name + ' ' + u.last_name + ' ' + (u.username || '') + ' ' + u.id).toLowerCase();
+          return txt.includes(q);
+        });
         listEl.innerHTML = renderList(filtered);
       };
       searchEl.addEventListener('input', applyFilters);
@@ -2291,7 +2287,7 @@ function openUserInspectPopup(userId) {
   const suspLog = Array.isArray(u.suspiciousLog) ? u.suspiciousLog.slice().reverse() : [];
   const currentCoins = Number(coinsMap[uid] || 0);
   const unlockedHTML = unlocked.length === 0
-    ? `<p class="modal-sub" style="margin:0">এখনো কোন ভিডিও আনলক করা হয়নি</p>`
+    ? `<p class="modal-sub" style="margin:0">এখনো কোন ভিডিও আনলক হয়নি</p>`
     : unlocked.map(item => `<div class="user-unlock-item">
         <span class="unlock-title">${esc(item.videoTitle || item.videoId || '—')}</span>
         <span class="unlock-when">${esc(formatWhen(item.ts))}</span>
@@ -2307,53 +2303,30 @@ function openUserInspectPopup(userId) {
   pushModal({
     title: 'ইউজার ইনফরমেশন',
     bodyHTML: `
-      <div class="user-detail-section">
-        <div class="user-detail-label">নাম</div>
-        <div class="user-detail-value">${esc(name)}</div>
-      </div>
-      <div class="user-detail-section">
-        <div class="user-detail-label">ইউজারনেম</div>
-        <div class="user-detail-value">${esc(uname)}</div>
-      </div>
+      <div class="user-detail-section"><div class="user-detail-label">নাম</div><div class="user-detail-value">${esc(name)}</div></div>
+      <div class="user-detail-section"><div class="user-detail-label">ইউজারনেম</div><div class="user-detail-value">${esc(uname)}</div></div>
       <div class="user-detail-section">
         <div class="user-detail-label">টেলিগ্রাম ID</div>
         <div class="user-detail-value">${esc(uid)}</div>
         <button class="btn-secondary" type="button" id="btnCopyUserId" style="margin-top:8px">📋 Copy ID</button>
       </div>
       <div class="user-detail-grid">
-        <div class="user-detail-section">
-          <div class="user-detail-label">ভিডিও দেখেছে</div>
-          <div class="user-detail-value">${Number(u.totalVideosViewed) || 0}</div>
-        </div>
-        <div class="user-detail-section">
-          <div class="user-detail-label">অ্যাড দেখেছে</div>
-          <div class="user-detail-value">${Number(u.totalAdsWatched) || 0}</div>
-        </div>
-        <div class="user-detail-section">
-          <div class="user-detail-label">আনলক</div>
-          <div class="user-detail-value">${Number(u.totalUnlocks) || 0}</div>
-        </div>
+        <div class="user-detail-section"><div class="user-detail-label">ভিডিও দেখেছে</div><div class="user-detail-value">${Number(u.totalVideosViewed) || 0}</div></div>
+        <div class="user-detail-section"><div class="user-detail-label">অ্যাড দেখেছে</div><div class="user-detail-value">${Number(u.totalAdsWatched) || 0}</div></div>
+        <div class="user-detail-section"><div class="user-detail-label">আনলক</div><div class="user-detail-value">${Number(u.totalUnlocks) || 0}</div></div>
       </div>
       <div class="user-detail-section">
         <div class="user-detail-label">কয়েন</div>
         <div class="user-detail-value" id="userCoinsDisplay">🪙 ${currentCoins}</div>
         <div style="display:flex;gap:6px;margin-top:8px;">
-          <input type="number" id="coinAdjInput" placeholder="পরিবর্তন (যেমন -50 বা 100)" style="flex:1;padding:8px;border-radius:8px;border:1px solid #CBD5E1;">
+          <input type="number" id="coinAdjInput" placeholder="পরিবর্তন" style="flex:1;padding:8px;border-radius:8px;border:1px solid #CBD5E1;">
           <button class="admin-mini-btn" type="button" id="btnApplyCoinAdj">প্রয়োগ</button>
         </div>
       </div>
-      <div class="user-detail-section">
-        <div class="user-detail-label">সন্দেহজনক আচরণ (মোট: ${Number(u.suspiciousAttempts) || 0})</div>
-        ${suspHTML}
-      </div>
-      <div class="user-detail-section">
-        <div class="user-detail-label">আনলকড ভিডিও</div>
-        ${unlockedHTML}
-      </div>
+      <div class="user-detail-section"><div class="user-detail-label">সন্দেহজনক আচরণ (মোট: ${Number(u.suspiciousAttempts) || 0})</div>${suspHTML}</div>
+      <div class="user-detail-section"><div class="user-detail-label">আনলকড ভিডিও</div>${unlockedHTML}</div>
       <div class="modal-actions">
-        <button class="btn-primary ${isB ? 'btn-ghost' : 'btn-danger'}" type="button" id="btnInspectBan">
-          ${isB ? 'আনব্যান করুন' : 'ব্যান করুন'}
-        </button>
+        <button class="btn-primary ${isB ? 'btn-ghost' : 'btn-danger'}" type="button" id="btnInspectBan">${isB ? 'আনব্যান করুন' : 'ব্যান করুন'}</button>
       </div>
     `,
     onMount: (box, root) => {
@@ -2361,18 +2334,15 @@ function openUserInspectPopup(userId) {
         try { await navigator.clipboard.writeText(uid); toast('ID কপি হয়েছে', 'success'); }
         catch (e) { toast('কপি ব্যর্থ', 'error'); }
       });
-      const adjBtn = box.querySelector('#btnApplyCoinAdj');
-      const adjInput = box.querySelector('#coinAdjInput');
-      const coinsDisp = box.querySelector('#userCoinsDisplay');
-      adjBtn.addEventListener('click', () => {
-        const delta = parseInt(adjInput.value, 10);
+      box.querySelector('#btnApplyCoinAdj').addEventListener('click', () => {
+        const delta = parseInt(box.querySelector('#coinAdjInput').value, 10);
         if (!Number.isFinite(delta) || delta === 0) { toast('সঠিক সংখ্যা দিন', 'error'); return; }
         const newCoins = Math.max(0, (Number(coinsMap[uid]) || 0) + delta);
         coinsMap[uid] = newCoins;
         saveCoins();
-        coinsDisp.textContent = '🪙 ' + newCoins;
-        adjInput.value = '';
-        toast('কয়েন আপডেট হয়েছে', 'success');
+        box.querySelector('#userCoinsDisplay').textContent = '🪙 ' + newCoins;
+        box.querySelector('#coinAdjInput').value = '';
+        toast('কয়েন আপডেট', 'success');
       });
       box.querySelector('#btnInspectBan').addEventListener('click', () => {
         const nowBanned = state.bannedUsers.some(b => normalizeId(b) === normalizeId(uid));
@@ -2393,12 +2363,11 @@ function openUserInspectPopup(userId) {
 }
 
 /* ================================================================
-   ADMIN — THUMBNAIL POST (manual composer)
+   ADMIN — THUMBNAIL POST
    ================================================================ */
 function adminThumbnailPost() {
   const videoOpts = state.videos.map(v => `<option value="${esc(v.id)}">${esc(v.title)}</option>`).join('');
   const apiKeyVal = esc(state.settings.imgbbApiKey || DEFAULT_IMGBB_API_KEY);
-
   const customRowHTML = () => `
     <div class="custom-btn-row">
       <input type="text" placeholder="লেবেল" class="custom-btn-label">
@@ -2406,8 +2375,9 @@ function adminThumbnailPost() {
       <button type="button" class="admin-mini-btn danger" data-remove-custom>✕</button>
     </div>`;
 
-  pushOverlay(`${overlayHeaderHTML('থাম্বনেইল পোস্ট (Bot 1)')}
+  pushOverlay(`${overlayHeaderHTML('থাম্বনেইল পোস্ট (বট ১)')}
     <div class="admin-card">
+      <p class="modal-sub" style="margin:0 0 10px">Bot 1 (@Daily_Viral_ClipsBot) পাবলিক চ্যানেলে পোস্ট পাঠাবে: <b>${esc(state.settings.postChannelLink || DEFAULT_POST_CHANNEL_LINK)}</b></p>
       <div class="admin-field">
         <label>ছবি</label>
         <div class="imgbb-block">
@@ -2426,35 +2396,23 @@ function adminThumbnailPost() {
           </details>
         </div>
       </div>
-
+      <div class="admin-field"><label>ক্যাপশন / টেক্সট</label><textarea id="postCaption" rows="4" placeholder="পোস্টের টেক্সট..."></textarea></div>
       <div class="admin-field">
-        <label>ক্যাপশন / টেক্সট</label>
-        <textarea id="postCaption" rows="4" placeholder="পোস্টের টেক্সট..."></textarea>
-      </div>
-
-      <div class="admin-field">
-        <label>টার্গেট চ্যাট ID (খালি = এডমিনের নিজের চ্যাটে প্রিভিউ)</label>
-        <input type="text" id="postChatId" placeholder="যেমন: 9260106248 অথবা -100xxxxxxxxx">
+        <label>টার্গেট চ্যাট ID (খালি = পাবলিক পোস্ট চ্যানেল)</label>
+        <input type="text" id="postChatId" placeholder="খালি রাখুন = ${esc(String(state.settings.postChannelId || DEFAULT_POST_CHANNEL_ID))}">
       </div>
     </div>
-
     <div class="admin-card mt-3">
       <h4 class="admin-section-title">বাটন সেটআপ</h4>
       <p class="modal-sub" style="margin:0 0 10px">"সব ভিডিও দেখুন" বাটন স্বয়ংক্রিয়ভাবে যুক্ত হবে।</p>
-
       <div class="admin-field">
         <label>ভিডিও কার্ড বাটন (ঐচ্ছিক)</label>
-        <select id="postVideoSelect">
-          <option value="">— কোনটি না —</option>
-          ${videoOpts}
-        </select>
+        <select id="postVideoSelect"><option value="">— কোনটি না —</option>${videoOpts}</select>
       </div>
-
       <h4 class="admin-section-title">কাস্টম বাটন (ঐচ্ছিক)</h4>
       <div id="customBtnList"></div>
       <button type="button" class="btn-secondary" id="btnAddCustomBtn">➕ কাস্টম বাটন যোগ করুন</button>
     </div>
-
     <div class="admin-card mt-3">
       <button type="button" class="btn-primary" id="btnSendPost">📤 পোস্ট পাঠান</button>
       <div class="admin-status-msg" id="postSendStatus"></div>
@@ -2470,7 +2428,6 @@ function adminThumbnailPost() {
       const sendStatus = root.querySelector('#postSendStatus');
 
       btnPick.addEventListener('click', () => fileInput.click());
-
       fileInput.addEventListener('change', async () => {
         const file = fileInput.files && fileInput.files[0];
         if (!file) return;
@@ -2488,20 +2445,17 @@ function adminThumbnailPost() {
           uploadStatus.className = 'imgbb-status error';
         }
       });
-
       photoUrlInput.addEventListener('input', () => {
         const url = photoUrlInput.value.trim();
         if (url && /^https?:\/\//i.test(url)) previewEl.innerHTML = `<img src="${esc(url)}" alt="Preview">`;
         else previewEl.innerHTML = '';
       });
-
       const addRow = () => {
         const wrap = document.createElement('div');
         wrap.innerHTML = customRowHTML();
         customList.appendChild(wrap.firstElementChild);
       };
       root.querySelector('#btnAddCustomBtn').addEventListener('click', addRow);
-
       customList.addEventListener('click', (e) => {
         const btn = e.target.closest('[data-remove-custom]');
         if (!btn) return;
@@ -2515,29 +2469,18 @@ function adminThumbnailPost() {
         const caption = root.querySelector('#postCaption').value.trim();
         const chatIdRaw = root.querySelector('#postChatId').value.trim();
         const videoId = root.querySelector('#postVideoSelect').value;
-
         if (!photoUrl) { sendStatus.textContent = 'ছবি প্রয়োজন'; sendStatus.classList.add('err'); return; }
 
         const buttons = [];
-        if (videoId) {
-          buttons.push({
-            text: '🎬 ভিডিও দেখুন',
-            url: `${MINI_APP_DIRECT_LINK}?startapp=vid_${videoId}`
-          });
-        }
-        buttons.push({
-          text: '🚀 অ্যাপ খুলুন',
-          url: `${MINI_APP_DIRECT_LINK}?startapp=home`
-        });
+        if (videoId) buttons.push({ text: '🎬 ভিডিও দেখুন', url: `${MINI_APP_DIRECT_LINK}?startapp=vid_${videoId}` });
+        buttons.push({ text: '🚀 অ্যাপ খুলুন', url: `${MINI_APP_DIRECT_LINK}?startapp=home` });
         customList.querySelectorAll('.custom-btn-row').forEach(row => {
           const label = (row.querySelector('.custom-btn-label').value || '').trim();
           const url = (row.querySelector('.custom-btn-url').value || '').trim();
-          if (label && url && /^https?:\/\//i.test(url)) {
-            buttons.push({ text: label, url });
-          }
+          if (label && url && /^https?:\/\//i.test(url)) buttons.push({ text: label, url });
         });
 
-        const chatId = chatIdRaw ? (Number.isFinite(Number(chatIdRaw)) ? Number(chatIdRaw) : chatIdRaw) : null;
+        const chatId = chatIdRaw ? (Number.isFinite(Number(chatIdRaw)) ? Number(chatIdRaw) : chatIdRaw) : Number(state.settings.postChannelId || DEFAULT_POST_CHANNEL_ID);
 
         sendStatus.textContent = '⏳ পাঠানো হচ্ছে…';
         sendStatus.classList.remove('err');
@@ -2547,14 +2490,13 @@ function adminThumbnailPost() {
           const res = await fetch(BOT_SERVER_URL + '/send-post', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ photo_url: photoUrl, caption, chat_id: chatId, buttons })
+            body: JSON.stringify({ photo_url: photoUrl, caption, chat_id: chatId, buttons, post_channel_id: Number(state.settings.postChannelId || DEFAULT_POST_CHANNEL_ID) })
           });
           let payload = null;
           try { payload = await res.json(); } catch (e) { payload = null; }
           if (res.ok && payload && payload.ok) {
             sendStatus.textContent = '✅ পোস্ট সফলভাবে পাঠানো হয়েছে!';
             sendStatus.className = 'admin-status-msg ok';
-            toast('পোস্ট পাঠানো হয়েছে', 'success');
             if (videoId) {
               const v = state.videos.find(x => x.id === videoId);
               if (v) { v.posted = true; saveState(); }
@@ -2565,7 +2507,7 @@ function adminThumbnailPost() {
             sendStatus.className = 'admin-status-msg err';
           }
         } catch (err) {
-          sendStatus.textContent = '❌ ' + (err && err.message ? err.message : 'নেটওয়ার্ক সমস্যা');
+          sendStatus.textContent = '❌ ' + (err && err.message ? err.message : 'নেটওয়ার্ক');
           sendStatus.className = 'admin-status-msg err';
         }
       });
@@ -2574,17 +2516,13 @@ function adminThumbnailPost() {
 }
 
 /* ================================================================
-   ADMIN — BOT POST LIST (quick re-post to Bot 1)
+   ADMIN — BOT POST LIST
    ================================================================ */
 function adminBotPostList() {
   const renderList = () => {
-    if (!state.videos || state.videos.length === 0) {
-      return `<div class="empty-state"><div class="empty-ico">📢</div><div>কোন ভিডিও নেই</div></div>`;
-    }
+    if (!state.videos || state.videos.length === 0) return `<div class="empty-state"><div class="empty-ico">📢</div><div>কোন ভিডিও নেই</div></div>`;
     return state.videos.map(v => {
-      const thumb = v.thumbnail
-        ? `<img src="${esc(v.thumbnail)}" alt="" onerror="this.style.display='none'">`
-        : '🎬';
+      const thumb = v.thumbnail ? `<img src="${esc(v.thumbnail)}" alt="" onerror="this.style.display='none'">` : '🎬';
       const postedTag = v.posted ? '<span class="botpost-posted-tag">পোস্টেড</span>' : '';
       return `<div class="botpost-list-item" data-vid="${esc(v.id)}">
         <div class="botpost-thumb">${thumb}</div>
@@ -2593,36 +2531,19 @@ function adminBotPostList() {
           <span class="botpost-sub">${esc(v.category)} · 👁 ${formatViews(v.views)} · 🎬 ${toBnDigits(getVideoAdCount(v))} অ্যাড</span>
         </div>
         <div class="botpost-actions">
-          <button class="admin-mini-btn primary" type="button" data-post-video="${esc(v.id)}">📢 পোস্ট করুন</button>
+          <button class="admin-mini-btn primary" type="button" data-post-video="${esc(v.id)}">📢 পোস্ট</button>
         </div>
       </div>`;
     }).join('');
   };
 
-  pushOverlay(`${overlayHeaderHTML('বট পোস্ট (Bot 1)')}
+  pushOverlay(`${overlayHeaderHTML('বট পোস্ট (বট ১)')}
     <div class="admin-card">
       <h4 class="admin-section-title">সব ভিডিওর তালিকা</h4>
-      <p class="modal-sub" style="margin:0 0 10px">
-        যেকোনো ভিডিওতে "পোস্ট করুন" টিপে Bot 1 (@Viral_Video_app_bot) এ পোস্ট পাঠান। একই ভিডিও যতবার খুশি পোস্ট করতে পারবেন।
-      </p>
-      <div class="admin-field" style="margin-bottom:10px">
-        <label>ডিফল্ট টার্গেট চ্যাট ID (খালি = এডমিনের চ্যাট)</label>
-        <input type="text" id="botPostDefaultChatId" value="${esc(state.settings.botPostChatId || '')}" placeholder="যেমন: 9260106248 অথবা -100xxxxxxxxx">
-      </div>
-      <button type="button" class="btn-secondary" id="btnSaveBotPostChat" style="margin-bottom:12px">টার্গেট চ্যাট সেভ করুন</button>
-      <div class="admin-status-msg" id="botPostChatStatus"></div>
+      <p class="modal-sub" style="margin:0 0 10px">পাবলিক চ্যানেলে (<b>${esc(state.settings.postChannelLink || DEFAULT_POST_CHANNEL_LINK)}</b>) পোস্ট পাঠাতে "পোস্ট" ক্লিক করুন। যতবার খুশি পোস্ট করা যাবে।</p>
       <div id="botPostList">${renderList()}</div>
     </div>`, {
     onMount: (root) => {
-      const chatStatus = root.querySelector('#botPostChatStatus');
-      const defaultChatInput = root.querySelector('#botPostDefaultChatId');
-      root.querySelector('#btnSaveBotPostChat').addEventListener('click', () => {
-        state.settings.botPostChatId = defaultChatInput.value.trim();
-        saveState();
-        chatStatus.textContent = 'সেভ হয়েছে';
-        chatStatus.className = 'admin-status-msg ok';
-      });
-
       const listEl = root.querySelector('#botPostList');
       listEl.addEventListener('click', async (e) => {
         const btn = e.target.closest('[data-post-video]');
@@ -2637,16 +2558,14 @@ function adminBotPostList() {
           v.posted = true;
           saveState();
           btn.textContent = '✅ পোস্টেড';
-          toast('Bot 1-এ পোস্ট পাঠানো হয়েছে', 'success');
+          toast('চ্যানেলে পোস্ট পাঠানো হয়েছে', 'success');
           setTimeout(() => {
             btn.disabled = false;
             btn.textContent = '📢 আবার পোস্ট';
           }, 1500);
-          listEl.innerHTML = renderList();
         } catch (err) {
-          console.warn('post error', err);
           btn.disabled = false;
-          btn.textContent = '📢 পোস্ট করুন';
+          btn.textContent = '📢 পোস্ট';
           toast('পোস্ট ব্যর্থ: ' + (err && err.message ? err.message : 'unknown'), 'error');
         }
       });
@@ -2668,49 +2587,30 @@ function adminSystemControl() {
       <div class="admin-field"><label>মেয়াদ (দিন)</label><input type="number" id="sysExpiryDays" min="1" value="${exp.days}"></div>
       <div class="admin-field"><label>শেষ রিফ্রেশ</label><input type="text" id="sysExpiryLast" value="${exp.last > 0 ? new Date(exp.last).toLocaleString() : '—'}" disabled></div>
       <div class="admin-field"><label>ব্যয়িত সময়</label><input type="text" id="sysExpiryElapsed" value="${exp.elapsedDays} দিন (বাকি ${exp.remainingDays} দিন)" disabled></div>
-      <div class="admin-status-msg ${exp.expired ? 'err' : 'ok'}" style="display:block">
-        ${exp.expired ? '⚠️ মেয়াদ শেষ! "রিফ্রেশ" চাপুন।' : '✅ সার্ভিস সক্রিয়'}
-      </div>
+      <div class="admin-status-msg ${exp.expired ? 'err' : 'ok'}" style="display:block">${exp.expired ? '⚠️ মেয়াদ শেষ! "রিফ্রেশ" চাপুন।' : '✅ সার্ভিস সক্রিয়'}</div>
       <button class="btn-primary" type="button" id="btnSaveExpiry" style="margin-top:8px">মেয়াদ সেভ করুন</button>
       <button class="btn-secondary" type="button" id="btnRefreshExpiry" style="margin-top:8px">🔄 রিফ্রেশ করুন (০ দিন)</button>
       <div class="admin-status-msg" id="sysExpiryStatus"></div>
     </div>
-
     <div class="admin-card mt-3">
       <h4 class="admin-section-title">Bot 1 অটো-পোস্ট</h4>
-      <div class="admin-field">
-        <label><input type="checkbox" id="sysAutoPostToggle" ${state.settings.autoPostToBot1 ? 'checked' : ''} style="width:auto;margin-right:6px;"> আপলোডের পর অটোমেটিক Bot 1-এ পোস্ট</label>
-      </div>
-      <div class="admin-field">
-        <label>Bot 1 পোস্ট টার্গেট চ্যাট ID (ঐচ্ছিক)</label>
-        <input type="text" id="sysBotPostChatId" value="${esc(state.settings.botPostChatId || '')}" placeholder="যেমন: 9260106248 অথবা -100xxxxxxxxx">
-      </div>
+      <div class="admin-field"><label><input type="checkbox" id="sysAutoPostToggle" ${state.settings.autoPostToBot1 ? 'checked' : ''} style="width:auto;margin-right:6px;"> আপলোডের পর অটোমেটিক পাবলিক চ্যানেলে পোস্ট</label></div>
       <button class="btn-primary" type="button" id="btnSaveBotPostSettings">সেভ করুন</button>
       <div class="admin-status-msg" id="sysBotPostStatus"></div>
     </div>
-
     <div class="admin-card mt-3">
       <h4 class="admin-section-title">নোটিশ ব্যানার</h4>
-      <div class="admin-field">
-        <label><input type="checkbox" id="sysNoticeEnable" ${notice.enabled ? 'checked' : ''} style="width:auto;margin-right:6px;"> ব্যানার চালু করুন</label>
-      </div>
-      <div class="admin-field">
-        <label>ব্যানার টেক্সট</label>
-        <textarea id="sysNoticeText" rows="3" placeholder="যেমন: নতুন ভিডিও আপলোড হয়েছে!">${esc(notice.text || '')}</textarea>
-      </div>
+      <div class="admin-field"><label><input type="checkbox" id="sysNoticeEnable" ${notice.enabled ? 'checked' : ''} style="width:auto;margin-right:6px;"> ব্যানার চালু করুন</label></div>
+      <div class="admin-field"><label>ব্যানার টেক্সট</label><textarea id="sysNoticeText" rows="3" placeholder="যেমন: নতুন ভিডিও আপলোড হয়েছে!">${esc(notice.text || '')}</textarea></div>
       <button class="btn-primary" type="button" id="btnSaveNotice">সেভ করুন</button>
       <div class="admin-status-msg" id="sysNoticeStatus"></div>
     </div>
-
     <div class="admin-card mt-3">
       <h4 class="admin-section-title">মেইনটেন্যান্স মোড</h4>
-      <div class="admin-field">
-        <label><input type="checkbox" id="sysMaintenanceToggle" ${maintenance ? 'checked' : ''} style="width:auto;margin-right:6px;"> মেইনটেন্যান্স মোড চালু</label>
-      </div>
+      <div class="admin-field"><label><input type="checkbox" id="sysMaintenanceToggle" ${maintenance ? 'checked' : ''} style="width:auto;margin-right:6px;"> মেইনটেন্যান্স মোড চালু</label></div>
       <button class="btn-primary" type="button" id="btnSaveMaintenance">সেভ করুন</button>
       <div class="admin-status-msg" id="sysMaintenanceStatus"></div>
     </div>
-
     <div class="admin-card mt-3">
       <h4 class="admin-section-title">ডেটা এক্সপোর্ট / রিসেট</h4>
       <button class="btn-secondary" type="button" id="btnExportData" style="margin-bottom:8px">📥 এক্সপোর্ট (JSON)</button>
@@ -2738,26 +2638,19 @@ function adminSystemControl() {
         expiryStatus.textContent = 'মেয়াদ সেভ হয়েছে';
         expiryStatus.className = 'admin-status-msg ok';
       });
-
       root.querySelector('#btnRefreshExpiry').addEventListener('click', () => {
         state.settings.lastRefreshAt = Date.now();
         saveState();
         toast('সার্ভিস রিফ্রেশ হয়েছে', 'success');
-        popOverlay();
-        adminSystemControl();
+        popOverlay(); adminSystemControl();
         if (currentTab === 'home') renderHome();
       });
-
       root.querySelector('#btnSaveBotPostSettings').addEventListener('click', () => {
-        const enabled = root.querySelector('#sysAutoPostToggle').checked;
-        const chatId = root.querySelector('#sysBotPostChatId').value.trim();
-        state.settings.autoPostToBot1 = enabled;
-        state.settings.botPostChatId = chatId;
+        state.settings.autoPostToBot1 = root.querySelector('#sysAutoPostToggle').checked;
         saveState();
         botPostStatus.textContent = 'সেভ হয়েছে';
         botPostStatus.className = 'admin-status-msg ok';
       });
-
       root.querySelector('#btnSaveNotice').addEventListener('click', () => {
         const enabled = root.querySelector('#sysNoticeEnable').checked;
         const text = root.querySelector('#sysNoticeText').value.trim();
@@ -2772,16 +2665,13 @@ function adminSystemControl() {
         noticeStatus.className = 'admin-status-msg ok';
         if (currentTab === 'home') renderHome();
       });
-
       root.querySelector('#btnSaveMaintenance').addEventListener('click', () => {
-        const val = root.querySelector('#sysMaintenanceToggle').checked;
-        state.settings.maintenanceMode = val;
+        state.settings.maintenanceMode = root.querySelector('#sysMaintenanceToggle').checked;
         saveState();
         maintenanceStatus.textContent = 'সেভ হয়েছে';
         maintenanceStatus.className = 'admin-status-msg ok';
         if (currentTab === 'home') renderHome();
       });
-
       root.querySelector('#btnExportData').addEventListener('click', () => {
         try {
           const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
@@ -2798,43 +2688,31 @@ function adminSystemControl() {
           dataStatus.className = 'admin-status-msg err';
         }
       });
-
       root.querySelector('#btnResetAnalytics').addEventListener('click', () => {
-        if (!confirm('অ্যানালিটিক্স ও ইউজার স্ট্যাটস রিসেট করবেন?')) return;
+        if (!confirm('অ্যানালিটিক্স ও ইউজার স্ট্যাটস রিসেট?')) return;
         state.analytics = { totalAdsWatched: 0, totalUnlocks: 0, totalVideosViewed: 0 };
         state.userStats = {};
         saveState();
         dataStatus.textContent = 'রিসেট সম্পন্ন';
         dataStatus.className = 'admin-status-msg ok';
-        toast('রিসেট সম্পন্ন', 'success');
       });
-
       root.querySelector('#btnResetDemoVideos').addEventListener('click', () => {
-        if (!confirm('ডেমো ভিডিও (v_demo_*) রিমুভ করবেন?')) return;
+        if (!confirm('ডেমো ভিডিও রিমুভ?')) return;
         state.videos = state.videos.filter(v => !String(v.id).startsWith('v_demo_'));
         saveState();
         dataStatus.textContent = 'ডেমো ভিডিও ক্লিয়ার সম্পন্ন';
         dataStatus.className = 'admin-status-msg ok';
         if (currentTab === 'home') renderHome();
-        toast('ডেমো ভিডিও মুছে ফেলা হয়েছে', 'success');
       });
-
       root.querySelector('#btnSeedTestData').addEventListener('click', () => {
-        if (!confirm('৫টি টেস্ট ভিডিও যোগ করবেন?')) return;
+        if (!confirm('৫টি টেস্ট ভিডিও যোগ?')) return;
         for (let i = 0; i < 5; i++) {
           state.videos.unshift({
-            id: uid('v'),
-            title: 'টেস্ট ভিডিও ' + (state.videos.length + 1),
-            thumbnail: '',
-            refType: 'message_id',
-            refValue: 1 + i,
-            messageId: 1 + i,
+            id: uid('v'), title: 'টেস্ট ভিডিও ' + (state.videos.length + 1),
+            thumbnail: '', refType: 'message_id', refValue: 1 + i, messageId: 1 + i,
             messageLink: 'https://t.me/c/5626980298/' + (1 + i),
             category: state.categories[1 + (i % 4)] || 'অন্যান্য',
-            views: 0,
-            adCount: null,
-            featured: false,
-            posted: false
+            views: 0, adCount: null, featured: false, posted: false
           });
         }
         saveState();
@@ -2875,7 +2753,6 @@ function adminLabels() {
         status.textContent = 'সেভ হয়েছে';
         status.className = 'admin-status-msg ok';
         renderHeader();
-        toast('লেবেল আপডেট হয়েছে', 'success');
       });
     }
   });
@@ -2919,8 +2796,7 @@ function adminBan() {
       list.addEventListener('click', (e) => {
         const u = e.target.closest('[data-unban]');
         if (!u) return;
-        const target = normalizeId(u.dataset.unban);
-        state.bannedUsers = state.bannedUsers.filter(x => normalizeId(x) !== target);
+        state.bannedUsers = state.bannedUsers.filter(x => normalizeId(x) !== normalizeId(u.dataset.unban));
         saveState();
         list.innerHTML = renderList();
         toast('আনব্যান হয়েছে', 'success');
@@ -2932,7 +2808,7 @@ function adminBan() {
 /* ================================================================
    START PARAM
    ================================================================ */
-function handleStartParam() {
+function getStartParam() {
   let sp = '';
   if (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) {
     sp = String(tg.initDataUnsafe.start_param || '').trim();
@@ -2943,8 +2819,17 @@ function handleStartParam() {
       sp = (url.searchParams.get('startapp') || url.searchParams.get('tgWebAppStartParam') || '').trim();
     } catch (e) { /* noop */ }
   }
+  return sp;
+}
+
+function handleStartParam() {
+  const sp = getStartParam();
   if (!sp) return;
-  if (sp === 'home') { activeCategory = 'সব'; switchTab('home'); return; }
+  if (sp === 'home') {
+    activeCategory = 'সব';
+    switchTab('home');
+    return;
+  }
   if (sp.startsWith('vid_')) {
     const videoId = sp.slice(4);
     activeCategory = 'সব';
@@ -2962,14 +2847,8 @@ function scrollToVideoCard(videoId) {
   if (!card) return;
   try { card.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
   catch (e) { try { card.scrollIntoView(); } catch (e2) { /* noop */ } }
-  card.style.transition = 'outline 0.2s ease';
-  card.style.outline = '3px solid #2563EB';
-  card.style.outlineOffset = '3px';
-  setTimeout(() => {
-    card.style.outline = '';
-    card.style.outlineOffset = '';
-    card.style.transition = '';
-  }, 2500);
+  card.classList.add('highlighted');
+  setTimeout(() => card.classList.remove('highlighted'), 2500);
 }
 
 /* ================================================================
@@ -2981,10 +2860,7 @@ async function boot() {
   initTelegram();
   ensureExpirySettings();
 
-  if (isBanned()) {
-    showBanScreen();
-    return;
-  }
+  if (isBanned()) { showBanScreen(); return; }
 
   renderHeader();
   renderHome();
@@ -3013,6 +2889,8 @@ async function boot() {
       if (currentTab === 'reward') renderReward();
       if (currentTab === 'channel') renderChannel();
       if (currentTab === 'settings') { refreshUserFromTelegram(); renderSettings(); }
+      // Re-apply start param after data load
+      handleStartParam();
     }
     const remoteCoins = await loadCoinsRemote(currentUser.id);
     if (remoteCoins !== null) {
